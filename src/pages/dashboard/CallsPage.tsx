@@ -1,0 +1,158 @@
+import { useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Phone, PhoneIncoming, PhoneOff, Video } from "lucide-react";
+import { getSupabaseClient } from "@/services/supabase/client";
+import { env } from "@/lib/env";
+import { useAuthStore } from "@/stores/authStore";
+import type { CallRecord } from "@/types/database";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { CallPanel } from "@/components/calling/CallPanel";
+import { useWebRTCCall } from "@/hooks/useWebRTCCall";
+import { EmptyState, PageMeta } from "@/components/common/ErrorBoundary";
+import { formatDurationSeconds, formatRelativeTime } from "@/utils/format";
+
+export function CallsPage() {
+  const { user } = useAuthStore();
+  const queryClient = useQueryClient();
+
+  const { data: calls = [] } = useQuery({
+    queryKey: ["calls", user?.id],
+    enabled: Boolean(user),
+    queryFn: async () => {
+      const supabase = getSupabaseClient();
+      const { data, error } = await supabase
+        .from("calls")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (error) throw error;
+      return data as CallRecord[];
+    },
+  });
+
+  const callHook = useWebRTCCall({
+    userId: user?.id,
+    role: "member",
+    onCallEnded: () => queryClient.invalidateQueries({ queryKey: ["calls"] }),
+  });
+
+  useEffect(() => {
+    const supabase = getSupabaseClient();
+    const ch = supabase
+      .channel("dashboard-calls-listener")
+      .on("postgres_changes", { event: "*", schema: "public", table: "calls" }, () => {
+        queryClient.invalidateQueries({ queryKey: ["calls"] });
+      })
+      .subscribe();
+    return () => {
+      supabase.removeChannel(ch);
+    };
+  }, [queryClient]);
+
+  const callsEnabled = env.enableAudioCalls || env.enableVideoCalls;
+  const incomingCalls = callsEnabled ? calls.filter((c) => ["requesting", "ringing"].includes(c.status)) : [];
+
+  return (
+    <div className="space-y-6">
+      <PageMeta title="Live & Recent Calls" noIndex />
+      <div>
+        <h1 className="text-2xl font-bold">Audio & Video Calls</h1>
+        <p className="text-sm text-muted-foreground">
+          Answer live browser-to-browser WebRTC calls. Only one authorized member can accept each incoming call.
+        </p>
+      </div>
+
+      {!callsEnabled && (
+        <Card className="border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+          Live audio and video calling is currently disabled. Visitors can still ring the doorbell, chat, and send recorded voice, video, and photo messages. You can re-enable live calls later by setting{" "}
+          <code>VITE_ENABLE_AUDIO_CALLS=true</code> and <code>VITE_ENABLE_VIDEO_CALLS=true</code> (and enabling them in database{" "}
+          <code>system_settings.features</code>).
+        </Card>
+      )}
+
+      {/* Active Call UI */}
+      <CallPanel
+        callState={callHook.callState}
+        callType={callHook.activeCall?.call_type || "audio"}
+        localStream={callHook.localStream}
+        remoteStream={callHook.remoteStream}
+        isMuted={callHook.isMuted}
+        isCameraOff={callHook.isCameraOff}
+        elapsedSeconds={callHook.elapsedSeconds}
+        networkQuality={callHook.networkQuality}
+        errorMessage={callHook.errorMessage}
+        onToggleMute={callHook.toggleMute}
+        onToggleCamera={callHook.toggleCamera}
+        onSwitchCamera={callHook.switchCamera}
+        onHangup={callHook.hangupCall}
+        onDismiss={callHook.resetCallState}
+      />
+
+      {/* Incoming Ringing Calls */}
+      {incomingCalls.length > 0 && callHook.callState === "idle" && (
+        <div className="space-y-3">
+          {incomingCalls.map((c) => (
+            <Card key={c.id} className="border-primary bg-primary/5">
+              <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-full bg-primary text-primary-foreground animate-pulse">
+                    {c.call_type === "video" ? <Video className="h-5 w-5" /> : <PhoneIncoming className="h-5 w-5" />}
+                  </div>
+                  <div>
+                    <p className="font-semibold capitalize">Incoming {c.call_type} Call</p>
+                    <p className="text-xs text-muted-foreground">Started {formatRelativeTime(c.created_at)}</p>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <Button onClick={() => callHook.acceptIncomingCall(c)}>
+                    <Phone className="h-4 w-4" /> Accept Call
+                  </Button>
+                  <Button variant="destructive" onClick={() => callHook.rejectIncomingCall(c.id)}>
+                    <PhoneOff className="h-4 w-4" /> Decline
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {/* Call History */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Call History</CardTitle>
+          <CardDescription>Recent audio and video call attempts across your properties</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {calls.length === 0 ? (
+            <EmptyState icon={Phone} title="No calls yet" description="Incoming visitor WebRTC calls and call history will appear here." />
+          ) : (
+            <div className="space-y-2">
+              {calls.map((c) => (
+                <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
+                  <div className="flex items-center gap-2.5">
+                    {c.call_type === "video" ? <Video className="h-4 w-4 text-primary" /> : <Phone className="h-4 w-4 text-primary" />}
+                    <div>
+                      <p className="font-medium capitalize">{c.call_type} Call</p>
+                      <p className="text-xs text-muted-foreground">{new Date(c.created_at).toLocaleString()}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {c.duration_seconds > 0 && (
+                      <span className="font-mono text-xs text-muted-foreground">{formatDurationSeconds(c.duration_seconds)}</span>
+                    )}
+                    <Badge variant={c.status === "ended" || c.status === "connected" ? "success" : c.status === "missed" || c.status === "failed" ? "destructive" : "secondary"}>
+                      {c.status}
+                    </Badge>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

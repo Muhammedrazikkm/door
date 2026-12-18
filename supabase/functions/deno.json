@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "strict": true
+  },
+  "imports": {
+    "nodemailer": "npm:nodemailer@6.10.0",
+    "web-push": "npm:web-push@3.6.7"
+  }
+}

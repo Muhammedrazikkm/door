@@ -1,0 +1,28 @@
+User-agent: *
+Allow: /
+Allow: /features
+Allow: /how-it-works
+Allow: /use-cases
+Allow: /security
+Allow: /faq
+Allow: /about
+Allow: /contact
+Allow: /help
+Allow: /privacy
+Allow: /terms
+Allow: /acceptable-use
+Allow: /cookies
+Allow: /accessibility
+
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /visit/
+Disallow: /session/
+Disallow: /invite/
+Disallow: /login
+Disallow: /register
+Disallow: /forgot-password
+Disallow: /reset-password
+Disallow: /verify-email
+
+Sitemap: https://door.nestmategroup.online/sitemap.xml
