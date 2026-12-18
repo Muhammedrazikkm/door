@@ -230,7 +230,7 @@ export function AdminAbusePage() {
         ))}
       </div>
 
-      <h2 className="pt-4 text-xl font-bold">Contact Form Messages (nestmategroup@gmail.com)</h2>
+      <h2 className="pt-4 text-xl font-bold">Contact Form Messages (razikcet@gmail.com)</h2>
       <div className="space-y-3">
         {contactMsgs.length === 0 ? (
           <p className="text-sm text-muted-foreground">No contact submissions yet.</p>

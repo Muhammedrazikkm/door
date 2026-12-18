@@ -16,9 +16,9 @@ export async function sendEmail(opts: MailOptions): Promise<{ ok: boolean; messa
   const host = Deno.env.get("SMTP_HOST") ?? "smtp.gmail.com";
   const port = Number(Deno.env.get("SMTP_PORT") ?? "465");
   const secure = (Deno.env.get("SMTP_SECURE") ?? (port === 465 ? "true" : "false")) === "true";
-  const user = Deno.env.get("SMTP_USER");
-  const pass = Deno.env.get("SMTP_PASS");
-  const from = Deno.env.get("SMTP_FROM") ?? (user ? `NestDoor <${user}>` : "NestDoor <nestmategroup@gmail.com>");
+  const user = Deno.env.get("SMTP_USER")?.trim();
+  const pass = Deno.env.get("SMTP_PASS")?.replace(/\s+/g, "");
+  const from = Deno.env.get("SMTP_FROM") ?? (user ? `NestDoor <${user}>` : "NestDoor <razikcet@gmail.com>");
 
   if (!user || !pass) {
     return {

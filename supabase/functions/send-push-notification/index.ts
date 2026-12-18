@@ -13,7 +13,7 @@ Deno.serve(async (req) => {
 
     const vapidPublic = Deno.env.get("VAPID_PUBLIC_KEY");
     const vapidPrivate = Deno.env.get("VAPID_PRIVATE_KEY");
-    const vapidSubject = Deno.env.get("VAPID_SUBJECT") ?? "mailto:support@nestmategroup.online";
+    const vapidSubject = Deno.env.get("VAPID_SUBJECT") ?? "mailto:razikcet@gmail.com";
 
     if (!vapidPublic || !vapidPrivate) {
       return jsonResponse({ skipped: true, reason: "VAPID keys not configured on server" }, 200, origin);

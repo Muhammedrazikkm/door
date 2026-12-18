@@ -127,42 +127,89 @@ export function RegisterPage() {
   const onSubmit = async (values: RegisterForm) => {
     setSubmitting(true);
     try {
-      const res = await fetch(`${env.supabaseUrl}/functions/v1/auth-email`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          apikey: env.supabaseKey,
-        },
-        body: JSON.stringify({
-          action: "signup",
-          email: values.email,
-          password: values.password,
-          fullName: values.fullName,
-          countryCode: values.countryCode,
-          mobileNumber: values.mobileNumber,
-          preferredLanguage: values.preferredLanguage,
-          redirectTo: `${window.location.origin}/verify-email`,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Could not register account");
+      let handledByNodemailer = false;
+      try {
+        const res = await fetch(`${env.supabaseUrl}/functions/v1/auth-email`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: env.supabaseKey,
+          },
+          body: JSON.stringify({
+            action: "signup",
+            email: values.email,
+            password: values.password,
+            fullName: values.fullName,
+            countryCode: values.countryCode,
+            mobileNumber: values.mobileNumber,
+            preferredLanguage: values.preferredLanguage,
+            redirectTo: `${window.location.origin}/verify-email`,
+          }),
+        });
+        if (res.ok) {
+          handledByNodemailer = true;
+        } else if (res.status !== 404 && res.status !== 503) {
+          const json = await res.json().catch(() => ({}));
+          throw new Error((json as { error?: string }).error || "Could not register account");
+        }
+      } catch (edgeErr) {
+        // Only fall back when the Edge Function is unreachable/not deployed yet
+        if (!(edgeErr instanceof TypeError)) {
+          throw edgeErr;
+        }
+      }
 
-      toast({
-        title: "Verification email sent",
-        description: "Check your inbox to verify your email address before logging in.",
-        variant: "success",
+      if (handledByNodemailer) {
+        toast({
+          title: "Verification email sent",
+          description: "Check your inbox to verify your email address before logging in.",
+          variant: "success",
+        });
+        navigate("/verify-email", { state: { email: values.email } });
+        return;
+      }
+
+      // Fallback to Supabase Auth signup while auth-email Edge Function is not yet deployed
+      const supabase = getSupabaseClient();
+      const { data, error } = await supabase.auth.signUp({
+        email: values.email,
+        password: values.password,
+        options: {
+          emailRedirectTo: `${window.location.origin}/verify-email`,
+          data: {
+            full_name: values.fullName,
+            country_code: values.countryCode,
+            mobile_number: values.mobileNumber,
+            preferred_language: values.preferredLanguage,
+          },
+        },
       });
-      navigate("/verify-email", { state: { email: values.email } });
+      if (error) throw error;
+
+      if (data.user && data.session) {
+        try {
+          await supabase.from("consent_records").insert({
+            user_id: data.user.id,
+            consent_type: "terms_privacy",
+            accepted: true,
+          });
+        } catch {
+          // Non-blocking if migrations are not yet applied
+        }
+        toast({ title: "Account created!", variant: "success" });
+        navigate("/dashboard");
+      } else {
+        toast({
+          title: "Verification email sent",
+          description: "Check your inbox to verify your email address before logging in.",
+          variant: "success",
+        });
+        navigate("/verify-email", { state: { email: values.email } });
+      }
     } catch (err) {
-      const msg =
-        err instanceof TypeError
-          ? "Auth email Edge Function is not reachable/deployed on Supabase yet. Run: npx supabase functions deploy auth-email --no-verify-jwt"
-          : err instanceof Error
-            ? err.message
-            : "Could not register account";
       toast({
         title: "Registration failed",
-        description: msg,
+        description: err instanceof Error ? err.message : "Could not register account",
         variant: "destructive",
       });
     } finally {
@@ -287,32 +334,46 @@ export function ForgotPasswordPage() {
     e.preventDefault();
     setLoading(true);
     try {
-      const res = await fetch(`${env.supabaseUrl}/functions/v1/auth-email`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          apikey: env.supabaseKey,
-        },
-        body: JSON.stringify({
-          action: "recovery",
-          email,
+      let handledByNodemailer = false;
+      try {
+        const res = await fetch(`${env.supabaseUrl}/functions/v1/auth-email`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: env.supabaseKey,
+          },
+          body: JSON.stringify({
+            action: "recovery",
+            email,
+            redirectTo: `${window.location.origin}/reset-password`,
+          }),
+        });
+        if (res.ok) {
+          handledByNodemailer = true;
+        } else if (res.status !== 404 && res.status !== 503) {
+          const json = await res.json().catch(() => ({}));
+          throw new Error((json as { error?: string }).error || "Could not send reset email");
+        }
+      } catch (edgeErr) {
+        if (!(edgeErr instanceof TypeError)) {
+          throw edgeErr;
+        }
+      }
+
+      if (!handledByNodemailer) {
+        const supabase = getSupabaseClient();
+        const { error } = await supabase.auth.resetPasswordForEmail(email, {
           redirectTo: `${window.location.origin}/reset-password`,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Could not send reset email");
+        });
+        if (error) throw error;
+      }
+
       setSent(true);
       toast({ title: "Password reset email sent", variant: "success" });
     } catch (err) {
-      const msg =
-        err instanceof TypeError
-          ? "Auth email Edge Function is not reachable/deployed on Supabase yet. Run: npx supabase functions deploy auth-email --no-verify-jwt"
-          : err instanceof Error
-            ? err.message
-            : "Could not send reset email";
       toast({
         title: "Error",
-        description: msg,
+        description: err instanceof Error ? err.message : "Could not send reset email",
         variant: "destructive",
       });
     } finally {

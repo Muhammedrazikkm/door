@@ -28,7 +28,7 @@
    - *Note on Auth Email Limits:* Supabase's built-in email provider has strict hourly rate limits on the Free Tier. For larger deployments, configure a custom SMTP server in *Project Settings → Authentication → SMTP Settings*.
 6. **Deploy Edge Functions & Secrets:**
    ```bash
-   npx supabase secrets set TURNSTILE_SECRET_KEY=... VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=mailto:admin@nestmategroup.online CLEANUP_CRON_SECRET=your-random-secret
+   npx supabase secrets set TURNSTILE_SECRET_KEY=... VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=mailto:razikcet@gmail.com CLEANUP_CRON_SECRET=your-random-secret
    npx supabase functions deploy
    ```
 7. **Create Initial Platform Administrator:**

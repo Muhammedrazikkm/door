@@ -198,7 +198,7 @@ export function ContactPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isSupabaseConfigured) {
-      toast({ title: "Backend not configured", description: "You can email nestmategroup@gmail.com directly.", variant: "warning" });
+      toast({ title: "Backend not configured", description: "You can email razikcet@gmail.com directly.", variant: "warning" });
       return;
     }
     setSubmitting(true);
@@ -222,14 +222,14 @@ export function ContactPage() {
 
   return (
     <div className="container max-w-xl py-12">
-      <PageMeta title="Contact Us" description="Contact the NestDoor team at nestmategroup@gmail.com for support, feedback, or privacy requests." canonicalPath="/contact" />
+      <PageMeta title="Contact Us" description="Contact the NestDoor team at razikcet@gmail.com for support, feedback, or privacy requests." canonicalPath="/contact" />
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2"><Mail className="h-5 w-5 text-primary" /> Contact NestDoor</CardTitle>
           <CardDescription>
             Send an inquiry below or email us directly at{" "}
-            <a href="mailto:nestmategroup@gmail.com" className="font-medium text-primary underline">
-              nestmategroup@gmail.com
+            <a href="mailto:razikcet@gmail.com" className="font-medium text-primary underline">
+              razikcet@gmail.com
             </a>.
           </CardDescription>
         </CardHeader>
@@ -238,17 +238,17 @@ export function ContactPage() {
             <div className="rounded-lg bg-emerald-50 p-4 text-sm text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200 space-y-2">
               <p>
                 {emailForwarded
-                  ? "Thank you! Your message has been sent to nestmategroup@gmail.com."
+                  ? "Thank you! Your message has been sent to razikcet@gmail.com."
                   : "Thank you! Your message has been recorded in our support inbox."}
               </p>
               {!emailForwarded && (
                 <p className="text-xs">
                   You can also email{" "}
                   <a
-                    href={`mailto:nestmategroup@gmail.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(`From: ${name} (${email})\n\n${message}`)}`}
+                    href={`mailto:razikcet@gmail.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(`From: ${name} (${email})\n\n${message}`)}`}
                     className="font-medium underline"
                   >
-                    nestmategroup@gmail.com
+                    razikcet@gmail.com
                   </a>{" "}
                   directly from your mail app.
                 </p>

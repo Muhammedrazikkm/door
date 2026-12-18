@@ -9,7 +9,7 @@ npx web-push generate-vapid-keys
 1. Add the **Public Key** to `VITE_VAPID_PUBLIC_KEY`.
 2. Add both keys to Supabase secrets:
    ```bash
-   npx supabase secrets set VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=mailto:support@nestmategroup.online
+   npx supabase secrets set VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=mailto:razikcet@gmail.com
    ```
 
 ## Privacy & Browser Notes
@@ -18,16 +18,16 @@ npx web-push generate-vapid-keys
 - **iOS Safari:** Web Push on iOS 16.4+ requires installing the PWA to the Home Screen first (*Share → Add to Home Screen*).
 - **Fallback:** When push permissions are denied or unsupported, NestDoor delivers real-time in-app alerts while the dashboard is open.
 
-## Email Sending via Nodemailer (`nestmategroup@gmail.com`)
+## Email Sending via Nodemailer (`razikcet@gmail.com`)
 
 Instead of Supabase's built-in email service, NestDoor uses the `nodemailer` npm package (`supabase/functions/_shared/mailer.ts`) across:
 - **Signup Email Verification & Forgot Password** (`supabase/functions/auth-email`)
-- **Public Contact Form** (`supabase/functions/contact-form` → sends to `nestmategroup@gmail.com`)
+- **Public Contact Form** (`supabase/functions/contact-form` → sends to `razikcet@gmail.com`)
 - **Family Member Invitations** (`supabase/functions/create-member-invitation` when an email is entered)
 
-Configure your free SMTP secrets in Supabase (for example, a Google App Password on `nestmategroup@gmail.com`):
+Configure your free SMTP secrets in Supabase (for example, a Google App Password on `razikcet@gmail.com`):
 ```powershell
-npx supabase secrets set SMTP_HOST="smtp.gmail.com" SMTP_PORT="465" SMTP_SECURE="true" SMTP_USER="nestmategroup@gmail.com" SMTP_PASS="YOUR_16_CHAR_GMAIL_APP_PASSWORD" SMTP_FROM="NestDoor <nestmategroup@gmail.com>" CONTACT_RECIPIENT_EMAIL="nestmategroup@gmail.com"
+npx supabase secrets set SMTP_HOST="smtp.gmail.com" SMTP_PORT="465" SMTP_SECURE="true" SMTP_USER="razikcet@gmail.com" SMTP_PASS="YOUR_16_CHAR_GMAIL_APP_PASSWORD" SMTP_FROM="NestDoor <razikcet@gmail.com>" CONTACT_RECIPIENT_EMAIL="razikcet@gmail.com"
 ```
 Then deploy the Edge Functions:
 ```powershell

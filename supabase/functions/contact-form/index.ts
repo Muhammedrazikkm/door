@@ -38,7 +38,7 @@ Deno.serve(async (req) => {
 
     if (error) return jsonResponse({ error: error.message }, 400, origin);
 
-    const recipientEmail = Deno.env.get("CONTACT_RECIPIENT_EMAIL") ?? "nestmategroup@gmail.com";
+    const recipientEmail = Deno.env.get("CONTACT_RECIPIENT_EMAIL") ?? "razikcet@gmail.com";
     let emailForwarded = false;
 
     if (isSmtpConfigured()) {

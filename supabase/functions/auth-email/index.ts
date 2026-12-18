@@ -87,6 +87,18 @@ Deno.serve(async (req) => {
         return jsonResponse({ error: mailRes.error ?? "Failed to send verification email" }, 500, origin);
       }
 
+      if (data.user?.id) {
+        try {
+          await admin.from("consent_records").insert({
+            user_id: data.user.id,
+            consent_type: "terms_privacy",
+            accepted: true,
+          });
+        } catch {
+          // Ignore if migrations have not been pushed yet
+        }
+      }
+
       return jsonResponse({ ok: true, userId: data.user?.id }, 200, origin);
     }
 
