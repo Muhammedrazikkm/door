@@ -254,7 +254,9 @@ export function QrDetailPage() {
   if (isError || !qr) {
     return (
       <Card className="mx-auto max-w-lg p-6 space-y-3">
-        <p className="text-sm text-destructive">{error instanceof Error ? error.message : "QR code not found."}</p>
+        <p className="text-sm text-destructive">
+          {(error as { message?: string } | null)?.message || "QR code not found."}
+        </p>
         <Button asChild size="sm"><Link to="/dashboard/qr">Back to QR Codes</Link></Button>
       </Card>
     );

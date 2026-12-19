@@ -210,7 +210,9 @@ export function VisitorDetailPage() {
   if (isError || !data) {
     return (
       <Card className="mx-auto max-w-lg p-6 space-y-3">
-        <p className="text-sm text-destructive">{error instanceof Error ? error.message : "Visitor record not found."}</p>
+        <p className="text-sm text-destructive">
+          {(error as { message?: string } | null)?.message || "Visitor record not found."}
+        </p>
         <Button asChild size="sm"><Link to="/dashboard/visitors">Back to Visitor History</Link></Button>
       </Card>
     );

@@ -464,7 +464,8 @@ export function PropertyDetailPage() {
       <Card className="mx-auto max-w-lg p-6 space-y-3">
         <h2 className="text-lg font-semibold text-destructive">Unable to load property</h2>
         <p className="text-sm text-muted-foreground">
-          {error instanceof Error ? error.message : "This property could not be found or you do not have permission to view it."}
+          {(error as { message?: string } | null)?.message ||
+            "This property could not be found or you do not have permission to view it."}
         </p>
         <div className="flex gap-2">
           <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
