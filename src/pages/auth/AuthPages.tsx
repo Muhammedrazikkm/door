@@ -1,13 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useTranslation } from "react-i18next";
-import { KeyRound, Mail, QrCode, ShieldCheck } from "lucide-react";
+import { CheckCircle2, KeyRound, Mail, QrCode, ShieldCheck, XCircle } from "lucide-react";
 import { z } from "zod";
 import { loginSchema, registerSchema } from "@/schemas";
 import { getSupabaseClient } from "@/services/supabase/client";
 import { env, isSupabaseConfigured } from "@/lib/env";
+import { useAuthStore } from "@/stores/authStore";
 import { COUNTRY_CODES, SUPPORTED_LANGUAGES } from "@/constants/limits";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -477,7 +478,45 @@ export function ResetPasswordPage() {
 export function VerifyEmailPage() {
   const { t } = useTranslation();
   const location = useLocation();
+  const { user, profile } = useAuthStore();
   const email = (location.state as { email?: string })?.email;
+  const [verifyState, setVerifyState] = useState<"pending" | "verifying" | "verified" | "error">("pending");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const searchParams = new URLSearchParams(location.search);
+    const errDesc = hashParams.get("error_description") || searchParams.get("error_description");
+    if (errDesc) {
+      setVerifyState("error");
+      setErrorMsg(errDesc);
+      return;
+    }
+
+    const tokenHash = searchParams.get("token_hash");
+    const type = searchParams.get("type") as "signup" | "email" | null;
+    if (tokenHash && type) {
+      setVerifyState("verifying");
+      const supabase = getSupabaseClient();
+      supabase.auth
+        .verifyOtp({ token_hash: tokenHash, type })
+        .then(({ error }) => {
+          if (error) {
+            setVerifyState("error");
+            setErrorMsg(error.message);
+          } else {
+            setVerifyState("verified");
+          }
+        });
+      return;
+    }
+
+    if (hashParams.get("access_token") || searchParams.get("code") || (user && !profile?.is_anonymous)) {
+      setVerifyState("verified");
+    }
+  }, [location.search, profile?.is_anonymous, user]);
 
   return (
     <div className="container flex min-h-[70vh] items-center justify-center py-10">
@@ -485,13 +524,31 @@ export function VerifyEmailPage() {
       <Card className="w-full max-w-md text-center">
         <CardHeader>
           <div className="mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
-            <Mail className="h-6 w-6" />
+            {verifyState === "verified" ? (
+              <CheckCircle2 className="h-6 w-6 text-emerald-600" />
+            ) : verifyState === "error" ? (
+              <XCircle className="h-6 w-6 text-destructive" />
+            ) : (
+              <Mail className="h-6 w-6" />
+            )}
           </div>
-          <CardTitle>{t("auth.verifyEmail")}</CardTitle>
+          <CardTitle>
+            {verifyState === "verified"
+              ? "Email Verified!"
+              : verifyState === "verifying"
+                ? "Verifying Your Email..."
+                : verifyState === "error"
+                  ? "Verification Link Issue"
+                  : t("auth.verifyEmail")}
+          </CardTitle>
           <CardDescription>
-            {email
-              ? `We sent a verification link to ${email}. Open the link to activate your homeowner account.`
-              : "Check your email inbox and click the verification link to complete sign up."}
+            {verifyState === "verified"
+              ? "Your email address is confirmed and your NestDoor homeowner account is active."
+              : verifyState === "error"
+                ? errorMsg || "This verification link is invalid or has expired."
+                : email
+                  ? `We sent a verification link to ${email}. Open the link to activate your homeowner account.`
+                  : "Check your email inbox and click the verification link to complete sign up."}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -499,9 +556,15 @@ export function VerifyEmailPage() {
             <ShieldCheck className="h-4 w-4 text-primary" />
             <span>Email verification protects property ownership.</span>
           </div>
-          <Button asChild className="w-full">
-            <Link to="/login">Proceed to Login</Link>
-          </Button>
+          {verifyState === "verified" ? (
+            <Button asChild className="w-full">
+              <Link to="/dashboard">Go to Dashboard</Link>
+            </Button>
+          ) : (
+            <Button asChild className="w-full">
+              <Link to="/login">Proceed to Login</Link>
+            </Button>
+          )}
         </CardContent>
       </Card>
     </div>
