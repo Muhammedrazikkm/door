@@ -134,8 +134,26 @@ export function PropertyFormPage({ mode }: { mode: "create" | "edit" }) {
 
   const { register, handleSubmit, formState: { errors } } = useForm<PropertyFormValues>({
     resolver: zodResolver(propertySchema),
+    defaultValues: {
+      name: "",
+      propertyType: "house",
+      ownerDisplayName: profile?.full_name || "Resident",
+      primaryCountryCode: "+91",
+      primaryContactNumber: (profile?.mobile_number || "").replace(/\D/g, "").slice(0, 10),
+      primaryEmail: profile?.email || "",
+      country: "India",
+      state: "",
+      city: "",
+      addressLine: "",
+      postalCode: "",
+      preferredLanguage: profile?.preferred_language || "en",
+      timezone: profile?.timezone || "Asia/Kolkata",
+      welcomeMessage: "Welcome! Please ring the doorbell or leave a message below.",
+      unavailableMessage: "We are currently unable to answer live calls. Please leave a message or delivery note.",
+      deliveryInstructions: "Please wait for instructions in chat before leaving any parcel.",
+    },
     values: existing
-        ? {
+      ? {
           name: existing.name,
           propertyType: existing.property_type,
           ownerDisplayName: existing.owner_display_name,
@@ -153,24 +171,7 @@ export function PropertyFormPage({ mode }: { mode: "create" | "edit" }) {
           unavailableMessage: existing.unavailable_message,
           deliveryInstructions: existing.delivery_instructions,
         }
-        : {
-          name: "",
-          propertyType: "house",
-          ownerDisplayName: profile?.full_name || "Resident",
-          primaryCountryCode: "+91",
-          primaryContactNumber: (profile?.mobile_number || "").replace(/\D/g, "").slice(0, 10),
-          primaryEmail: profile?.email || "",
-          country: "India",
-          state: "",
-          city: "",
-          addressLine: "",
-          postalCode: "",
-          preferredLanguage: profile?.preferred_language || "en",
-          timezone: profile?.timezone || "Asia/Kolkata",
-          welcomeMessage: "Welcome! Please ring the doorbell or leave a message below.",
-          unavailableMessage: "We are currently unable to answer live calls. Please leave a message or delivery note.",
-          deliveryInstructions: "Please wait for instructions in chat before leaving any parcel.",
-        },
+      : undefined,
   });
 
   const onSubmit = async (values: PropertyFormValues) => {
@@ -198,8 +199,13 @@ export function PropertyFormPage({ mode }: { mode: "create" | "edit" }) {
         });
         if (error) throw error;
         toast({ title: "Property registered!", variant: "success" });
-        queryClient.invalidateQueries({ queryKey: ["properties"] });
-        navigate(`/dashboard/properties/${newId}`);
+        await queryClient.invalidateQueries({ queryKey: ["properties"] });
+        if (typeof newId === "string" && newId.length > 0) {
+          await queryClient.invalidateQueries({ queryKey: ["property", newId] });
+          navigate(`/dashboard/properties/${newId}`);
+        } else {
+          navigate("/dashboard/properties");
+        }
       } else if (propertyId) {
         const { error } = await supabase
           .from("properties")
@@ -380,14 +386,14 @@ export function PropertyDetailPage() {
   const [cEmail, setCEmail] = useState("");
   const [cPublic, setCPublic] = useState(false);
 
-  const { data: property } = useQuery({
+  const { data: property, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["property", propertyId],
     enabled: Boolean(propertyId),
     queryFn: async () => {
       const supabase = getSupabaseClient();
-      const { data, error } = await supabase.from("properties").select("*").eq("id", propertyId).single();
-      if (error) throw error;
-      return data as Property;
+      const { data, error: qErr } = await supabase.from("properties").select("*").eq("id", propertyId).maybeSingle();
+      if (qErr) throw qErr;
+      return (data as Property | null) ?? null;
     },
   });
 
@@ -449,7 +455,24 @@ export function PropertyDetailPage() {
     }
   };
 
-  if (!property) return <p className="text-sm text-muted-foreground">Loading property...</p>;
+  if (isLoading) {
+    return <p className="text-sm text-muted-foreground">Loading property...</p>;
+  }
+
+  if (isError || !property) {
+    return (
+      <Card className="mx-auto max-w-lg p-6 space-y-3">
+        <h2 className="text-lg font-semibold text-destructive">Unable to load property</h2>
+        <p className="text-sm text-muted-foreground">
+          {error instanceof Error ? error.message : "This property could not be found or you do not have permission to view it."}
+        </p>
+        <div className="flex gap-2">
+          <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+          <Button asChild size="sm"><Link to="/dashboard/properties">Back to Properties</Link></Button>
+        </div>
+      </Card>
+    );
+  }
 
   return (
     <div className="space-y-6">

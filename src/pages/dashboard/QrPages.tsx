@@ -226,14 +226,14 @@ export function QrDetailPage() {
   const queryClient = useQueryClient();
   const [qrPng, setQrPng] = useState("");
 
-  const { data: qr } = useQuery({
+  const { data: qr, isLoading, isError, error } = useQuery({
     queryKey: ["qr-code", qrId],
     enabled: Boolean(qrId),
     queryFn: async () => {
       const supabase = getSupabaseClient();
-      const { data, error } = await supabase.from("qr_codes").select("*").eq("id", qrId).single();
-      if (error) throw error;
-      return data as QrCodeRecord;
+      const { data, error: qErr } = await supabase.from("qr_codes").select("*").eq("id", qrId).maybeSingle();
+      if (qErr) throw qErr;
+      return (data as QrCodeRecord | null) ?? null;
     },
   });
 
@@ -250,7 +250,15 @@ export function QrDetailPage() {
     }
   }, [qr]);
 
-  if (!qr) return <p className="text-sm text-muted-foreground">Loading QR details...</p>;
+  if (isLoading) return <p className="text-sm text-muted-foreground">Loading QR details...</p>;
+  if (isError || !qr) {
+    return (
+      <Card className="mx-auto max-w-lg p-6 space-y-3">
+        <p className="text-sm text-destructive">{error instanceof Error ? error.message : "QR code not found."}</p>
+        <Button asChild size="sm"><Link to="/dashboard/qr">Back to QR Codes</Link></Button>
+      </Card>
+    );
+  }
 
   const publicUrl = buildPublicQrUrl(qr.public_id);
   const localTestUrl = `${window.location.origin}/visit/${qr.public_id}`;

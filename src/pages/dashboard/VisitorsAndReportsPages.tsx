@@ -191,22 +191,30 @@ export function VisitorHistoryPage() {
 
 export function VisitorDetailPage() {
   const { visitorId } = useParams<{ visitorId: string }>();
-  const { data } = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: ["visitor-detail", visitorId],
     enabled: Boolean(visitorId),
     queryFn: async () => {
       const supabase = getSupabaseClient();
-      const { data: session, error } = await supabase
+      const { data: session, error: qErr } = await supabase
         .from("visitor_sessions")
         .select("*, properties(name), qr_codes(label), visitor_details(*), conversations(id)")
         .eq("id", visitorId)
-        .single();
-      if (error) throw error;
+        .maybeSingle();
+      if (qErr) throw qErr;
       return session;
     },
   });
 
-  if (!data) return <p className="text-sm text-muted-foreground">Loading visitor record...</p>;
+  if (isLoading) return <p className="text-sm text-muted-foreground">Loading visitor record...</p>;
+  if (isError || !data) {
+    return (
+      <Card className="mx-auto max-w-lg p-6 space-y-3">
+        <p className="text-sm text-destructive">{error instanceof Error ? error.message : "Visitor record not found."}</p>
+        <Button asChild size="sm"><Link to="/dashboard/visitors">Back to Visitor History</Link></Button>
+      </Card>
+    );
+  }
 
   return (
     <div className="space-y-4">
