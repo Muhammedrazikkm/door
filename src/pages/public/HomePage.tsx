@@ -101,7 +101,7 @@ export function HomePage() {
                   <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">3</span>
                   <div>
                     <p className="font-semibold">Visitor Scans With Any Phone Camera</p>
-                    <p className="text-xs text-muted-foreground">No app install or visitor sign-up required. Enter name & select purpose.</p>
+                    <p className="text-xs text-muted-foreground">No visitor sign-up required. Enter name & select purpose.</p>
                   </div>
                 </div>
                 <div className="flex gap-3">
@@ -202,7 +202,7 @@ export function HomePage() {
         <div className="container flex flex-col items-center justify-between gap-6 text-center md:flex-row md:text-left">
           <div>
             <h2 className="text-2xl font-bold sm:text-3xl">Ready to create your digital QR doorbell?</h2>
-            <p className="mt-1 text-sm opacity-90">Free for homeowners. No hardware, no paid SMS, no visitor app install.</p>
+            <p className="mt-1 text-sm opacity-90">Free for homeowners. No hardware, no paid SMS.</p>
           </div>
           <Button asChild size="lg" variant="secondary">
             <Link to="/register">Create Free Account</Link>

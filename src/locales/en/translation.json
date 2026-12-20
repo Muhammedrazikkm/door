@@ -42,7 +42,7 @@
     "logout": "Logout"
   },
   "hero": {
-    "badge": "Zero Hardware • Zero App Install for Visitors",
+    "badge": "Zero Hardware • Instant Browser Access for Visitors",
     "title": "Turn Any Entrance QR Code Into a Smart Digital Doorbell",
     "subtitle": "Receive instant doorbell alerts, real-time chat, voice/video messages, delivery instructions, and live WebRTC audio or video calls from anywhere in the world.",
     "ctaPrimary": "Create Free QR Doorbell",
@@ -109,7 +109,7 @@
   "poster": {
     "defaultHeading": "WELCOME TO OUR HOME",
     "defaultDescription": "Unable to reach us at the door? Scan the QR code to contact us.",
-    "defaultFooter": "Ring Doorbell | Text Message | Audio Call | Video Call • No app installation required • Powered by NestDoor"
+    "defaultFooter": "Ring Doorbell | Text Message | Audio Call | Video Call • Powered by NestDoor"
   },
   "propertyTypes": {
     "house": "House",

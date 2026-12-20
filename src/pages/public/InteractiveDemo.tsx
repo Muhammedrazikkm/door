@@ -65,7 +65,7 @@ export function InteractiveDemo() {
           <div className="space-y-3">
             <h3 className="text-lg font-semibold">How a visitor interacts</h3>
             <p className="text-sm text-muted-foreground">
-              When someone arrives at your gate or door, they scan your NestDoor poster with their standard phone camera. No app download or visitor account is needed.
+              When someone arrives at your gate or door, they scan your NestDoor poster with their standard phone camera. No visitor account is needed.
             </p>
             <Button onClick={() => setStep("portal")}>Open Simulated Visitor Screen</Button>
           </div>

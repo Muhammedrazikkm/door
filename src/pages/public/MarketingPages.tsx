@@ -13,7 +13,7 @@ export function FeaturesPage() {
   const sections = [
     {
       title: "Visitor & Doorbell",
-      items: ["Digital doorbell ring with cooldown", "No visitor account or app install", "Mandatory visitor name & purpose", "Optional mobile & email", "Dedicated delivery drop-off workflow"],
+      items: ["Digital doorbell ring with cooldown", "No visitor account required", "Mandatory visitor name & purpose", "Optional mobile & email", "Dedicated delivery drop-off workflow"],
     },
     {
       title: "Real-Time & Asynchronous Media",
@@ -57,7 +57,7 @@ export function HowItWorksPage() {
   const steps = [
     { icon: Building2, title: "1. Register Property & Members", desc: "Create an account, add your home or workplace, and invite family members or caretakers with specific permissions." },
     { icon: QrCode, title: "2. Generate & Print Entrance QR Posters", desc: "Create separate QR codes for your main gate, front door, or delivery entrance and download printable PDF/PNG posters." },
-    { icon: Phone, title: "3. Visitor Scans Without Installing Anything", desc: "Visitors point their phone camera at the QR poster, enter their name and visit reason, and ring the doorbell or send a message." },
+    { icon: Phone, title: "3. Visitor Scans & Checks In", desc: "Visitors point their phone camera at the QR poster, enter their name and visit reason, and ring the doorbell or send a message." },
     { icon: Video, title: "4. Respond Live or Asynchronously", desc: "Acknowledge doorbell rings, reply in real-time chat, or review recorded voice, video, and parcel photos from anywhere." },
   ];
 
@@ -146,7 +146,7 @@ export function SecurityPage() {
 
 export function FaqPage() {
   const faqs = [
-    { q: "Do visitors need to install an app or create an account?", a: "No. Visitors simply scan the QR code with their phone camera and open the web portal in their browser." },
+    { q: "Do visitors need to create an account?", a: "No. Visitors simply scan the QR code with their phone camera and open the web portal in their browser." },
     { q: "Are my phone number and address shown on the QR code?", a: "No. The QR code only encodes a random public identifier URL. Your phone number, email, and address stay private unless you explicitly enable public contact display." },
     { q: "What happens if a live audio or video call cannot connect on a restricted mobile network?", a: "Some mobile or office networks block direct browser-to-browser calls. When live calling is unavailable or disabled, NestDoor lets visitors send recorded voice messages, recorded video messages, photos, and real-time text chat." },
     { q: "Do I have to reprint my QR poster if I change family members or phone settings?", a: "No. Permanent QR codes stay valid across property edits, member changes, and preference updates unless you explicitly regenerate or disable them." },

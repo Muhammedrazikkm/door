@@ -206,7 +206,7 @@ export async function renderPosterToCanvas(
   ctx.fillStyle = config.textColor;
   ctx.globalAlpha = 0.75;
   ctx.font = `500 ${Math.round(W * 0.02)}px ${fontFamily}`;
-  ctx.fillText("No app installation required • Powered by NestDoor", W / 2, H * 0.93);
+  ctx.fillText("Powered by NestDoor", W / 2, H * 0.93);
   ctx.globalAlpha = 1;
 }
 

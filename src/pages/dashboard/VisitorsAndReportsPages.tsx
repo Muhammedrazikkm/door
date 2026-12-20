@@ -20,10 +20,24 @@ interface SessionRow {
   qr_code_id: string;
   purpose: string;
   status: string;
+  expires_at: string;
   created_at: string;
   properties?: { name: string } | null;
   qr_codes?: { label: string } | null;
   visitor_details?: { full_name: string; mobile_number: string | null; email: string | null } | null;
+  conversations?: Array<{ id?: string; status: string }> | { id?: string; status: string } | null;
+}
+
+function getEffectiveSessionStatus(session: {
+  status: string;
+  expires_at?: string | null;
+  conversations?: Array<{ status?: string }> | { status?: string } | null;
+}): string {
+  if (session.status !== "active") return session.status;
+  const conv = Array.isArray(session.conversations) ? session.conversations[0] : session.conversations;
+  if (conv?.status && conv.status !== "open") return "closed";
+  if (session.expires_at && new Date(session.expires_at).getTime() <= Date.now()) return "expired";
+  return "active";
 }
 
 export function VisitorHistoryPage() {
@@ -40,7 +54,7 @@ export function VisitorHistoryPage() {
       const supabase = getSupabaseClient();
       const { data, error } = await supabase
         .from("visitor_sessions")
-        .select("*, properties(name), qr_codes(label), visitor_details(full_name, mobile_number, email)")
+        .select("*, properties(name), qr_codes(label), visitor_details(full_name, mobile_number, email), conversations(status)")
         .order("created_at", { ascending: false })
         .limit(200);
       if (error) throw error;
@@ -78,7 +92,7 @@ export function VisitorHistoryPage() {
         s.properties?.name || "",
         s.qr_codes?.label || "",
         s.purpose.replace(/_/g, " "),
-        s.status,
+        getEffectiveSessionStatus(s),
         s.created_at,
       ])
     );
@@ -178,7 +192,14 @@ export function VisitorHistoryPage() {
                 </div>
                 <div className="flex items-center gap-3">
                   <span className="text-xs text-muted-foreground">{new Date(s.created_at).toLocaleString()}</span>
-                  <Badge variant="outline">{s.status}</Badge>
+                  {(() => {
+                    const effectiveStatus = getEffectiveSessionStatus(s);
+                    return (
+                      <Badge variant={effectiveStatus === "active" ? "success" : "secondary"}>
+                        {effectiveStatus}
+                      </Badge>
+                    );
+                  })()}
                 </div>
               </CardContent>
             </Card>
@@ -198,7 +219,7 @@ export function VisitorDetailPage() {
       const supabase = getSupabaseClient();
       const { data: session, error: qErr } = await supabase
         .from("visitor_sessions")
-        .select("*, properties(name), qr_codes(label), visitor_details(*), conversations(id)")
+        .select("*, properties(name), qr_codes(label), visitor_details(*), conversations(id, status)")
         .eq("id", visitorId)
         .maybeSingle();
       if (qErr) throw qErr;
@@ -218,6 +239,9 @@ export function VisitorDetailPage() {
     );
   }
 
+  const linkedConversation = Array.isArray(data.conversations) ? data.conversations[0] : data.conversations;
+  const effectiveStatus = getEffectiveSessionStatus(data);
+
   return (
     <div className="space-y-4">
       <PageMeta title="Visitor Details" noIndex />
@@ -228,14 +252,14 @@ export function VisitorDetailPage() {
           <p><strong>Property:</strong> {data.properties?.name}</p>
           <p><strong>Entrance:</strong> {data.qr_codes?.label}</p>
           <p><strong>Purpose:</strong> {data.purpose.replace(/_/g, " ")}</p>
-          <p><strong>Status:</strong> {data.status}</p>
+          <p><strong>Status:</strong> {effectiveStatus}</p>
           <p><strong>Phone:</strong> {data.visitor_details?.mobile_number || "Not provided"}</p>
           <p><strong>Email:</strong> {data.visitor_details?.email || "Not provided"}</p>
           <p className="sm:col-span-2"><strong>Notes:</strong> {data.visitor_details?.purpose_description || "None"}</p>
         </CardContent>
       </Card>
-      {data.conversations?.[0]?.id && (
-        <Button asChild><Link to={`/dashboard/messages/${data.conversations[0].id}`}>Open Conversation Thread</Link></Button>
+      {linkedConversation?.id && (
+        <Button asChild><Link to={`/dashboard/messages/${linkedConversation.id}`}>Open Conversation Thread</Link></Button>
       )}
     </div>
   );

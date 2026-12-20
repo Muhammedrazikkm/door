@@ -101,12 +101,22 @@ export function VisitorSessionPage() {
     role: "visitor",
   });
 
-  // Realtime updates for doorbell acknowledgement and delivery instructions
+  // Realtime updates for session/conversation state, doorbell acknowledgement, and delivery instructions
   useEffect(() => {
     if (!sessionId) return;
     const supabase = getSupabaseClient();
     const ch = supabase
       .channel(`visitor-session-${sessionId}`)
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "visitor_sessions", filter: `id=eq.${sessionId}` },
+        () => queryClient.invalidateQueries({ queryKey: ["visitor-session", sessionId] })
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "conversations", filter: `session_id=eq.${sessionId}` },
+        () => queryClient.invalidateQueries({ queryKey: ["visitor-session", sessionId] })
+      )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "doorbell_events", filter: `session_id=eq.${sessionId}` },
@@ -219,7 +229,10 @@ export function VisitorSessionPage() {
   };
   const allowAudioCall = methods.audio && env.enableAudioCalls;
   const allowVideoCall = methods.video && env.enableVideoCalls;
-  const isExpired = data.session.status !== "active" || new Date(data.session.expires_at).getTime() <= Date.now();
+  const isExpired =
+    data.session.status !== "active" ||
+    (data.conversation != null && data.conversation.status !== "open") ||
+    new Date(data.session.expires_at).getTime() <= Date.now();
 
   return (
     <div className="min-h-screen bg-muted/20 pb-10">

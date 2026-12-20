@@ -17,8 +17,20 @@ interface ConversationRow extends Conversation {
   properties?: { name: string } | null;
   visitor_sessions?: {
     visitor_auth_uid: string;
+    status?: string;
+    expires_at?: string;
     visitor_details?: { full_name: string } | null;
   } | null;
+}
+
+function getConversationDisplayStatus(conv: ConversationRow): string {
+  const sessStatus = conv.visitor_sessions?.status;
+  if (conv.status !== "open") return conv.status;
+  if (sessStatus && sessStatus !== "active") return sessStatus;
+  if (conv.visitor_sessions?.expires_at && new Date(conv.visitor_sessions.expires_at).getTime() <= Date.now()) {
+    return "expired";
+  }
+  return "open";
 }
 
 export function MessagesInboxPage() {
@@ -33,7 +45,7 @@ export function MessagesInboxPage() {
       const supabase = getSupabaseClient();
       const { data, error } = await supabase
         .from("conversations")
-        .select("*, properties(name), visitor_sessions(visitor_auth_uid, visitor_details(full_name))")
+        .select("*, properties(name), visitor_sessions(visitor_auth_uid, status, expires_at, visitor_details(full_name))")
         .order("last_message_at", { ascending: false, nullsFirst: false })
         .limit(50);
       if (error) throw error;
@@ -64,6 +76,13 @@ export function MessagesInboxPage() {
       .channel("inbox-updates")
       .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, () => {
         queryClient.invalidateQueries({ queryKey: ["conversations"] });
+        queryClient.invalidateQueries({ queryKey: ["visitor-history"] });
+        queryClient.invalidateQueries({ queryKey: ["visitor-detail"] });
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "visitor_sessions" }, () => {
+        queryClient.invalidateQueries({ queryKey: ["conversations"] });
+        queryClient.invalidateQueries({ queryKey: ["visitor-history"] });
+        queryClient.invalidateQueries({ queryKey: ["visitor-detail"] });
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "doorbell_events" }, () => {
         queryClient.invalidateQueries({ queryKey: ["doorbells-conv"] });
@@ -91,9 +110,35 @@ export function MessagesInboxPage() {
 
   const toggleConversationStatus = async (conv: ConversationRow) => {
     const supabase = getSupabaseClient();
-    const next = conv.status === "open" ? "closed" : "open";
-    await supabase.from("conversations").update({ status: next }).eq("id", conv.id);
+    const isCurrentlyOpen = getConversationDisplayStatus(conv) === "open";
+    const next = isCurrentlyOpen ? "closed" : "open";
+    const nowIso = new Date().toISOString();
+
+    const { error: convErr } = await supabase
+      .from("conversations")
+      .update({
+        status: next,
+        closed_at: next === "closed" ? nowIso : null,
+      })
+      .eq("id", conv.id);
+
+    if (convErr) {
+      toast({ title: "Could not update conversation", description: convErr.message, variant: "destructive" });
+      return;
+    }
+
+    await supabase
+      .from("visitor_sessions")
+      .update(next === "closed" ? { status: "closed", ended_at: nowIso } : { status: "active", ended_at: null })
+      .eq("id", conv.session_id);
+
+    toast({
+      title: next === "closed" ? "Conversation closed" : "Conversation reopened",
+      variant: "success",
+    });
     queryClient.invalidateQueries({ queryKey: ["conversations"] });
+    queryClient.invalidateQueries({ queryKey: ["visitor-history"] });
+    queryClient.invalidateQueries({ queryKey: ["visitor-detail"] });
   };
 
   const blockVisitor = async (conv: ConversationRow) => {
@@ -124,6 +169,7 @@ export function MessagesInboxPage() {
               {conversations.map((c) => {
                 const name = c.visitor_sessions?.visitor_details?.full_name || "Visitor";
                 const isSelected = activeConv?.id === c.id;
+                const convStatus = getConversationDisplayStatus(c);
                 return (
                   <Link
                     key={c.id}
@@ -134,7 +180,10 @@ export function MessagesInboxPage() {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold">{name}</span>
-                      {c.unread_owner_count > 0 && <Badge>{c.unread_owner_count}</Badge>}
+                      <div className="flex items-center gap-1.5">
+                        {convStatus !== "open" && <Badge variant="secondary">{convStatus}</Badge>}
+                        {c.unread_owner_count > 0 && <Badge>{c.unread_owner_count}</Badge>}
+                      </div>
                     </div>
                     <p className="text-xs text-muted-foreground">{c.properties?.name}</p>
                     <p className="mt-1 truncate text-xs text-muted-foreground">
@@ -147,7 +196,10 @@ export function MessagesInboxPage() {
           </Card>
 
           <div className="space-y-3 lg:col-span-8">
-            {activeConv && user && (
+            {activeConv && user && (() => {
+              const activeStatus = getConversationDisplayStatus(activeConv);
+              const isOpen = activeStatus === "open";
+              return (
               <>
                 <Card>
                   <CardContent className="flex flex-wrap items-center justify-between gap-2 p-4">
@@ -155,7 +207,7 @@ export function MessagesInboxPage() {
                       <p className="font-semibold">
                         {activeConv.visitor_sessions?.visitor_details?.full_name || "Visitor"}
                       </p>
-                      <p className="text-xs text-muted-foreground">{activeConv.properties?.name} • Status: {activeConv.status}</p>
+                      <p className="text-xs text-muted-foreground">{activeConv.properties?.name} • Status: {activeStatus}</p>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {pendingDoorbells.find((d) => d.status === "pending") && (
@@ -170,7 +222,7 @@ export function MessagesInboxPage() {
                         <Badge variant="success" className="gap-1"><CheckCircle2 className="h-3 w-3" /> Doorbell Acknowledged</Badge>
                       )}
                       <Button size="sm" variant="outline" onClick={() => toggleConversationStatus(activeConv)}>
-                        {activeConv.status === "open" ? "Close Chat" : "Reopen Chat"}
+                        {isOpen ? "Close Chat" : "Reopen Chat"}
                       </Button>
                       <Button size="sm" variant="ghost" className="text-destructive" onClick={() => blockVisitor(activeConv)}>
                         <Ban className="h-4 w-4" /> Block
@@ -185,10 +237,11 @@ export function MessagesInboxPage() {
                   currentUserId={user.id}
                   senderRole="member"
                   senderDisplayName={profile?.full_name || "Resident"}
-                  disabled={activeConv.status !== "open"}
+                  disabled={!isOpen}
                 />
               </>
-            )}
+              );
+            })()}
           </div>
         </div>
       )}

@@ -308,7 +308,7 @@ export function VisitorPortalPage() {
 
                 <div className="flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
                   <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-                  <span>No app installation or account registration required.</span>
+                  <span>No account registration required.</span>
                 </div>
               </form>
             </CardContent>
