@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Camera,
@@ -9,6 +9,7 @@ import {
   PhoneOff,
   PictureInPicture2,
   RefreshCw,
+  Volume2,
   Wifi,
 } from "lucide-react";
 import type { CallMachineState } from "@/types/app";
@@ -57,6 +58,24 @@ export function CallPanel({
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const remoteAudioRef = useRef<HTMLAudioElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+
+  const tryPlayRemoteMedia = () => {
+    const el = callType === "video" ? remoteVideoRef.current : remoteAudioRef.current;
+    if (!el || !remoteStream) return;
+    el.muted = false;
+    el.volume = 1;
+    el.play()
+      .then(() => setAudioBlocked(false))
+      .catch(() => {
+        setAudioBlocked(true);
+        // For video calls, start muted playback immediately if unmuted autoplay is blocked
+        if (callType === "video" && remoteVideoRef.current) {
+          remoteVideoRef.current.muted = true;
+          remoteVideoRef.current.play().catch(() => {});
+        }
+      });
+  };
 
   useEffect(() => {
     if (localVideoRef.current && localStream) {
@@ -68,13 +87,15 @@ export function CallPanel({
   useEffect(() => {
     if (remoteVideoRef.current && remoteStream) {
       remoteVideoRef.current.srcObject = remoteStream;
-      remoteVideoRef.current.play().catch(() => {});
     }
     if (remoteAudioRef.current && remoteStream) {
       remoteAudioRef.current.srcObject = remoteStream;
-      remoteAudioRef.current.play().catch(() => {});
     }
-  }, [remoteStream]);
+    if (remoteStream && remoteStream.getTracks().length > 0) {
+      tryPlayRemoteMedia();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [callType, remoteStream]);
 
   if (callState === "idle") return null;
 
@@ -100,9 +121,20 @@ export function CallPanel({
     }
   };
 
+  const remoteAudioCount = remoteStream?.getAudioTracks().length ?? 0;
+  const remoteVideoCount = remoteStream?.getVideoTracks().length ?? 0;
+  const localAudioTrack = localStream?.getAudioTracks()[0];
+
   return (
     <div ref={containerRef} className="rounded-2xl border bg-slate-950 p-4 text-white shadow-xl">
-      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+      {/* Keep audio element mounted without display:none so mobile browsers allow playback */}
+      <audio
+        ref={remoteAudioRef}
+        autoPlay
+        playsInline
+        muted={callType === "video"}
+        className="pointer-events-none h-0 w-0 opacity-0"
+      />
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -113,11 +145,29 @@ export function CallPanel({
             <span className="font-mono text-xs text-slate-300">{formatDurationSeconds(elapsedSeconds)}</span>
           )}
         </div>
-        <div className="flex items-center gap-2 text-xs text-slate-300">
-          <Wifi className="h-3.5 w-3.5" />
-          <span className="capitalize">{networkQuality}</span>
+        <div className="flex items-center gap-3 text-xs text-slate-300">
+          {callState === "connected" && (
+            <span>
+              {localAudioTrack && localAudioTrack.enabled ? "Mic On" : "Mic Muted"} •{" "}
+              {remoteAudioCount > 0 ? "Audio Connected" : "Waiting for audio"}
+              {callType === "video" ? (remoteVideoCount > 0 ? " • Video On" : " • Waiting for video") : ""}
+            </span>
+          )}
+          <span className="flex items-center gap-1">
+            <Wifi className="h-3.5 w-3.5" />
+            <span className="capitalize">{networkQuality}</span>
+          </span>
         </div>
       </div>
+
+      {audioBlocked && isActive && (
+        <div className="mb-3 flex items-center justify-between gap-2 rounded-lg bg-amber-500/20 p-2.5 text-xs text-amber-200">
+          <span>Your browser paused incoming audio. Tap to enable sound.</span>
+          <Button size="sm" variant="secondary" onClick={tryPlayRemoteMedia}>
+            <Volume2 className="h-4 w-4" /> Enable Sound
+          </Button>
+        </div>
+      )}
 
       {callType === "video" && isActive && (
         <div className="relative mb-4 aspect-video w-full overflow-hidden rounded-xl bg-slate-900">

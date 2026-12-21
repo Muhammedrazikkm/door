@@ -82,18 +82,26 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error("Your browser does not support live audio/video capture.");
     }
-    const constraints: MediaStreamConstraints = {
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      video:
-        type === "video"
-          ? { width: { ideal: 640, max: 854 }, height: { ideal: 480, max: 480 }, facingMode: facing }
-          : false,
-    };
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    const audioConstraint = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    let stream: MediaStream;
+    if (type === "video") {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: audioConstraint,
+          video: { width: { ideal: 640, max: 854 }, height: { ideal: 480, max: 480 }, facingMode: facing },
+        });
+      } catch {
+        // Fallback to audio-only if device has no camera or camera is in use
+        stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint, video: false });
+        toast({ title: "Camera unavailable", description: "Continuing call with audio only.", variant: "warning" });
+      }
+    } else {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint, video: false });
+    }
     localStreamRef.current = stream;
     setLocalStream(stream);
     setIsMuted(false);
-    setIsCameraOff(false);
+    setIsCameraOff(stream.getVideoTracks().length === 0);
     return stream;
   }, []);
 
@@ -203,6 +211,9 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
         tracks.forEach((t) => {
           if (t && !inbound.getTracks().some((existing) => existing.id === t.id)) {
             inbound.addTrack(t);
+            t.onunmute = () => {
+              setRemoteStream(new MediaStream(inbound.getTracks()));
+            };
           }
         });
         setRemoteStream(new MediaStream(inbound.getTracks()));
