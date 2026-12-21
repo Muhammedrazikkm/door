@@ -146,8 +146,8 @@ export function DashboardLayout() {
 
   return (
     <div className="flex min-h-screen bg-muted/20">
-      <aside className="hidden w-64 shrink-0 border-r bg-background lg:flex lg:flex-col">
-        <div className="flex h-16 items-center gap-2 border-b px-5 font-bold text-primary">
+      <aside className="hidden w-64 shrink-0 border-r bg-background lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col">
+        <div className="flex h-16 shrink-0 items-center gap-2 border-b px-5 font-bold text-primary">
           <QrCode className="h-5 w-5" />
           <Link to="/">NestDoor</Link>
         </div>
@@ -216,6 +216,17 @@ export function DashboardLayout() {
                 )}
               </Link>
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleLogout}
+              aria-label={t("nav.logout")}
+              title={t("nav.logout")}
+              className="text-destructive hover:text-destructive"
+            >
+              <LogOut className="h-4 w-4" />
+              <span className="hidden sm:inline">{t("nav.logout")}</span>
+            </Button>
           </div>
         </header>
 
@@ -228,6 +239,15 @@ export function DashboardLayout() {
 }
 
 export function AdminLayout() {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { signOut } = useAuthStore();
+
+  const handleLogout = async () => {
+    await signOut();
+    navigate("/login");
+  };
+
   const adminLinks = [
     { to: "/admin", label: "Overview", icon: LayoutDashboard, end: true },
     { to: "/admin/users", label: "Users", icon: Users },
@@ -244,14 +264,14 @@ export function AdminLayout() {
 
   return (
     <div className="flex min-h-screen bg-muted/20">
-      <aside className="hidden w-64 shrink-0 border-r bg-background lg:flex lg:flex-col">
-        <div className="flex h-16 items-center justify-between border-b px-5">
+      <aside className="hidden w-64 shrink-0 border-r bg-background lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col">
+        <div className="flex h-16 shrink-0 items-center justify-between border-b px-5">
           <span className="font-bold text-amber-600 dark:text-amber-400">NestDoor Admin</span>
           <Link to="/dashboard" className="text-xs text-primary underline">
             Exit
           </Link>
         </div>
-        <nav className="flex flex-1 flex-col gap-1 p-3">
+        <nav className="flex flex-1 flex-col gap-1 overflow-y-auto p-3">
           {adminLinks.map((item) => (
             <NavLink
               key={item.to}
@@ -271,9 +291,15 @@ export function AdminLayout() {
             </NavLink>
           ))}
         </nav>
+        <div className="border-t p-3">
+          <Button variant="ghost" className="w-full justify-start text-destructive" onClick={handleLogout}>
+            <LogOut className="h-4 w-4" />
+            {t("nav.logout")}
+          </Button>
+        </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-16 items-center justify-between border-b bg-background px-4 lg:px-6">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b bg-background/95 px-4 backdrop-blur lg:px-6">
           <div className="flex items-center gap-3">
             <span className="font-semibold lg:hidden">NestDoor Admin</span>
             <Link to="/dashboard" className="text-xs text-primary underline lg:hidden">
@@ -283,6 +309,17 @@ export function AdminLayout() {
           <div className="flex items-center gap-2">
             <LanguageSwitcher compact />
             <ThemeToggle />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleLogout}
+              aria-label={t("nav.logout")}
+              title={t("nav.logout")}
+              className="text-destructive hover:text-destructive"
+            >
+              <LogOut className="h-4 w-4" />
+              <span className="hidden sm:inline">{t("nav.logout")}</span>
+            </Button>
           </div>
         </header>
         <main className="flex-1 p-4 md:p-6">
