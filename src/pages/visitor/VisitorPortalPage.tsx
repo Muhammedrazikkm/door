@@ -108,43 +108,62 @@ export function VisitorPortalPage() {
     try {
       const supabase = getSupabaseClient();
 
-      // Ensure an anonymous visitor auth identity
-      const { data: sessData } = await supabase.auth.getSession();
-      let accessToken = sessData.session?.access_token;
-      if (!sessData.session) {
+      // Ensure a valid (non-stale) anonymous visitor auth identity
+      const ensureVisitorToken = async (forceRefresh = false): Promise<string | undefined> => {
+        if (!forceRefresh) {
+          const { data: sessData } = await supabase.auth.getSession();
+          if (sessData.session?.access_token) {
+            const { data: userCheck, error: userCheckErr } = await supabase.auth.getUser();
+            if (!userCheckErr && userCheck.user) {
+              return sessData.session.access_token;
+            }
+          }
+        }
+        await supabase.auth.signOut({ scope: "local" }).catch(() => {});
         const { data: anonData, error: anonErr } = await supabase.auth.signInAnonymously();
         if (anonErr) {
           throw new Error(
             "Anonymous visitor sign-in is required. Enable 'Anonymous Sign-Ins' in Supabase Auth settings."
           );
         }
-        accessToken = anonData.session?.access_token;
-      }
+        return anonData.session?.access_token;
+      };
+
+      let accessToken = await ensureVisitorToken(false);
 
       const lang = (i18n.language?.slice(0, 2) || "en") as AppLanguage;
       let sessionResult: { session_id: string; conversation_id: string } | null = null;
 
       // Prefer Edge Function for server-side Turnstile & rate-limit enforcement
       if (isTurnstileConfigured && accessToken) {
-        const edgeRes = await fetch(`${env.supabaseUrl}/functions/v1/create-visitor-session`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            apikey: env.supabaseKey,
-            Authorization: `Bearer ${accessToken}`,
-          },
-          body: JSON.stringify({
-            publicId: publicQrId,
-            fullName: values.fullName,
-            purpose: values.purpose,
-            countryCode: values.countryCode || null,
-            mobileNumber: values.mobileNumber || null,
-            email: values.email || null,
-            purposeDescription: values.purposeDescription || null,
-            language: lang,
-            turnstileToken,
-          }),
-        });
+        const callCreateSession = async (token: string) =>
+          fetch(`${env.supabaseUrl}/functions/v1/create-visitor-session`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              apikey: env.supabaseKey,
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              publicId: publicQrId,
+              fullName: values.fullName,
+              purpose: values.purpose,
+              countryCode: values.countryCode || null,
+              mobileNumber: values.mobileNumber || null,
+              email: values.email || null,
+              purposeDescription: values.purposeDescription || null,
+              language: lang,
+              turnstileToken,
+            }),
+          });
+
+        let edgeRes = await callCreateSession(accessToken);
+        if (edgeRes.status === 401) {
+          accessToken = await ensureVisitorToken(true);
+          if (accessToken) {
+            edgeRes = await callCreateSession(accessToken);
+          }
+        }
         const edgeJson = await edgeRes.json();
         if (!edgeRes.ok) throw new Error(edgeJson.error || "Could not start visitor session");
         sessionResult = edgeJson;
