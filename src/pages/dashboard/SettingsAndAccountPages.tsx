@@ -89,21 +89,73 @@ export function UsageLimitsPage() {
     try {
       const supabase = getSupabaseClient();
       const { data: sess } = await supabase.auth.getSession();
-      const res = await fetch(`${env.supabaseUrl}/functions/v1/clear-user-data`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          apikey: env.supabaseKey,
-          Authorization: `Bearer ${sess.session?.access_token}`,
-        },
-        body: JSON.stringify({ scope, propertyId }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || "Failed to delete stored data");
+      let deletedFilesCount = 0;
+      let handledByEdge = false;
+
+      try {
+        const res = await fetch(`${env.supabaseUrl}/functions/v1/clear-user-data`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: env.supabaseKey,
+            Authorization: `Bearer ${sess.session?.access_token}`,
+          },
+          body: JSON.stringify({ scope, propertyId }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (res.ok) {
+          deletedFilesCount = Number(json.deletedStorageFiles ?? 0);
+          handledByEdge = true;
+        } else if (res.status !== 404 && res.status < 500) {
+          throw new Error(json.error || "Failed to delete stored data");
+        }
+      } catch (edgeErr) {
+        // If Edge Function isn't deployed yet or CORS blocks the request, fall back to direct Storage + RPC cleanup
+        if (edgeErr instanceof Error && !/failed to fetch|networkerror|load failed/i.test(edgeErr.message)) {
+          throw edgeErr;
+        }
+      }
+
+      if (!handledByEdge) {
+        let propsQuery = supabase.from("properties").select("id").eq("owner_id", user!.id);
+        if (propertyId) propsQuery = propsQuery.eq("id", propertyId);
+        const { data: ownedProps, error: propsErr } = await propsQuery;
+        if (propsErr) throw new Error(propsErr.message);
+
+        const propIds = (ownedProps ?? []).map((p: { id: string }) => p.id);
+        if (propIds.length === 0) throw new Error("No matching owned properties found");
+
+        const { data: mediaRows, error: mediaErr } = await supabase
+          .from("media_attachments")
+          .select("bucket_name, storage_path")
+          .in("property_id", propIds)
+          .neq("upload_status", "deleted");
+        if (mediaErr) throw new Error(mediaErr.message);
+
+        const byBucket = new Map<string, string[]>();
+        for (const row of (mediaRows ?? []) as Array<{ bucket_name: string; storage_path: string }>) {
+          const list = byBucket.get(row.bucket_name) ?? [];
+          list.push(row.storage_path);
+          byBucket.set(row.bucket_name, list);
+        }
+        for (const [bucket, paths] of byBucket.entries()) {
+          for (let i = 0; i < paths.length; i += 100) {
+            const batch = paths.slice(i, i + 100);
+            const { error: rmErr } = await supabase.storage.from(bucket).remove(batch);
+            if (!rmErr) deletedFilesCount += batch.length;
+          }
+        }
+
+        const { error: rpcErr } = await supabase.rpc("clear_owner_data", {
+          p_scope: scope,
+          p_property_id: propertyId ?? null,
+        });
+        if (rpcErr) throw new Error(rpcErr.message);
+      }
 
       toast({
         title: scope === "all_visitor_data" ? "Visitor data & media deleted" : "Media files deleted",
-        description: `Removed ${json.deletedStorageFiles ?? 0} file(s) and freed storage quota.`,
+        description: `Removed ${deletedFilesCount} file(s) and freed storage quota.`,
         variant: "success",
       });
       setConfirmAction(null);
@@ -444,6 +496,8 @@ export function PropertySettingsPage() {
 export function NotificationsPage() {
   const { user } = useAuthStore();
   const queryClient = useQueryClient();
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [clearingAll, setClearingAll] = useState(false);
 
   const { data: items = [] } = useQuery({
     queryKey: ["notifications", user?.id],
@@ -482,13 +536,42 @@ export function NotificationsPage() {
     queryClient.invalidateQueries({ queryKey: ["unread-notifications-count"] });
   };
 
+  const clearAllNotifications = async () => {
+    if (!user) return;
+    setClearingAll(true);
+    try {
+      const supabase = getSupabaseClient();
+      const { error } = await supabase.from("notifications").delete().eq("user_id", user.id);
+      if (error) throw error;
+      setConfirmClearAll(false);
+      toast({ title: "All notifications cleared", variant: "success" });
+      queryClient.invalidateQueries({ queryKey: ["notifications"] });
+      queryClient.invalidateQueries({ queryKey: ["unread-notifications-count"] });
+    } catch (err) {
+      toast({
+        title: "Could not clear notifications",
+        description: err instanceof Error ? err.message : "Error",
+        variant: "destructive",
+      });
+    } finally {
+      setClearingAll(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <PageMeta title="Notifications" noIndex />
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold flex items-center gap-2"><Bell className="h-6 w-6 text-primary" /> Notifications</h1>
-        {items.some((i) => !i.is_read) && (
-          <Button size="sm" variant="outline" onClick={markAllRead}>Mark all as read</Button>
+        {items.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {items.some((i) => !i.is_read) && (
+              <Button size="sm" variant="outline" onClick={markAllRead}>Mark all as read</Button>
+            )}
+            <Button size="sm" variant="destructive" onClick={() => setConfirmClearAll(true)}>
+              <Trash2 className="h-4 w-4" /> Clear all
+            </Button>
+          </div>
         )}
       </div>
 
@@ -515,6 +598,26 @@ export function NotificationsPage() {
           ))}
         </div>
       )}
+
+      <Dialog open={confirmClearAll} onOpenChange={(open) => { if (!open && !clearingAll) setConfirmClearAll(false); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="text-destructive">Clear All Notifications?</DialogTitle>
+            <DialogDescription>
+              This will permanently delete all notifications from your inbox. Your visitor history, messages, and properties will not be affected.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" disabled={clearingAll} onClick={() => setConfirmClearAll(false)}>
+              Cancel
+            </Button>
+            <Button type="button" variant="destructive" disabled={clearingAll} onClick={clearAllNotifications}>
+              <Trash2 className="h-4 w-4" />
+              {clearingAll ? "Clearing..." : "Clear All"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
