@@ -66,8 +66,16 @@ export function ConversationThread({
   // Mark read on open/update
   useEffect(() => {
     const supabase = getSupabaseClient();
-    supabase.rpc("mark_conversation_read", { p_conversation_id: conversationId }).then(() => {});
-  }, [conversationId, messages.length]);
+    supabase
+      .rpc("mark_conversation_read", { p_conversation_id: conversationId })
+      .then(({ error }) => {
+        if (!error) {
+          queryClient.invalidateQueries({ queryKey: ["conversations"] });
+          queryClient.invalidateQueries({ queryKey: ["unread-notifications-count"] });
+          queryClient.invalidateQueries({ queryKey: ["notifications"] });
+        }
+      });
+  }, [conversationId, messages.length, queryClient]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -77,10 +85,17 @@ export function ConversationThread({
   useEffect(() => {
     const supabase = getSupabaseClient();
     const channel = supabase
-      .channel(`conv-thread-${conversationId}`, { config: { private: true } })
+      .channel(`conv-thread-${conversationId}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "messages", filter: `conversation_id=eq.${conversationId}` },
+        () => {
+          queryClient.invalidateQueries({ queryKey: ["messages", conversationId] });
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "media_attachments", filter: `conversation_id=eq.${conversationId}` },
         () => {
           queryClient.invalidateQueries({ queryKey: ["messages", conversationId] });
         }

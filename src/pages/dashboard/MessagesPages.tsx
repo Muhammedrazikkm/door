@@ -76,6 +76,7 @@ export function MessagesInboxPage() {
       .channel("inbox-updates")
       .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, () => {
         queryClient.invalidateQueries({ queryKey: ["conversations"] });
+        queryClient.invalidateQueries({ queryKey: ["messages"] });
         queryClient.invalidateQueries({ queryKey: ["visitor-history"] });
         queryClient.invalidateQueries({ queryKey: ["visitor-detail"] });
       })
