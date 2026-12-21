@@ -10,6 +10,7 @@ import {
   PictureInPicture2,
   RefreshCw,
   Volume2,
+  VolumeX,
   Wifi,
 } from "lucide-react";
 import type { CallMachineState } from "@/types/app";
@@ -17,6 +18,7 @@ import type { CallType } from "@/types/database";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatDurationSeconds } from "@/utils/format";
+import { toast } from "@/stores/toastStore";
 
 interface CallPanelProps {
   callState: CallMachineState;
@@ -59,11 +61,31 @@ export function CallPanel({
   const remoteAudioRef = useRef<HTMLAudioElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [audioBlocked, setAudioBlocked] = useState(false);
+  const [speakerMuted, setSpeakerMuted] = useState(false);
+  const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
+  const [selectedSinkIndex, setSelectedSinkIndex] = useState(0);
+
+  const isActive = ["requesting", "ringing", "accepted", "connecting", "connected", "reconnecting"].includes(callState);
+  const canSelectSink =
+    typeof HTMLMediaElement !== "undefined" &&
+    "setSinkId" in HTMLMediaElement.prototype &&
+    typeof navigator !== "undefined" &&
+    Boolean(navigator.mediaDevices?.enumerateDevices);
+
+  useEffect(() => {
+    if (!isActive || !canSelectSink) return;
+    navigator.mediaDevices
+      .enumerateDevices()
+      .then((devices) => {
+        setAudioOutputs(devices.filter((d) => d.kind === "audiooutput" && d.deviceId));
+      })
+      .catch(() => {});
+  }, [canSelectSink, isActive]);
 
   const tryPlayRemoteMedia = () => {
     const el = callType === "video" ? remoteVideoRef.current : remoteAudioRef.current;
     if (!el || !remoteStream) return;
-    el.muted = false;
+    el.muted = speakerMuted;
     el.volume = 1;
     el.play()
       .then(() => setAudioBlocked(false))
@@ -77,12 +99,44 @@ export function CallPanel({
       });
   };
 
+  const toggleSpeaker = async () => {
+    const nextMuted = !speakerMuted;
+    setSpeakerMuted(nextMuted);
+
+    const activeEl = callType === "video" ? remoteVideoRef.current : remoteAudioRef.current;
+    if (activeEl) {
+      activeEl.muted = nextMuted;
+      activeEl.volume = nextMuted ? 0 : 1;
+      if (!nextMuted) {
+        activeEl.play().then(() => setAudioBlocked(false)).catch(() => setAudioBlocked(true));
+      }
+    }
+
+    // If unmuting and browser supports audio output device routing (e.g. PC / Chrome), cycle speaker if multiple outputs exist
+    if (!nextMuted && canSelectSink && audioOutputs.length > 1) {
+      const nextIndex = (selectedSinkIndex + 1) % audioOutputs.length;
+      const targetDevice = audioOutputs[nextIndex];
+      try {
+        const sinkTargets = [remoteAudioRef.current, remoteVideoRef.current].filter(Boolean) as Array<
+          HTMLMediaElement & { setSinkId?: (id: string) => Promise<void> }
+        >;
+        for (const el of sinkTargets) {
+          if (el.setSinkId) await el.setSinkId(targetDevice.deviceId);
+        }
+        setSelectedSinkIndex(nextIndex);
+        toast({ title: `Speaker: ${targetDevice.label || "Output " + (nextIndex + 1)}` });
+      } catch {
+        // Ignore if browser blocks setSinkId
+      }
+    }
+  };
+
   useEffect(() => {
     if (localVideoRef.current && localStream) {
       localVideoRef.current.srcObject = localStream;
       localVideoRef.current.play().catch(() => {});
     }
-  }, [localStream]);
+  }, [callType, isActive, localStream]);
 
   useEffect(() => {
     if (remoteVideoRef.current && remoteStream) {
@@ -95,11 +149,10 @@ export function CallPanel({
       tryPlayRemoteMedia();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [callType, remoteStream]);
+  }, [callType, isActive, remoteStream]);
 
   if (callState === "idle") return null;
 
-  const isActive = ["requesting", "ringing", "accepted", "connecting", "connected", "reconnecting"].includes(callState);
   const canPip = typeof document !== "undefined" && "pictureInPictureEnabled" in document && document.pictureInPictureEnabled;
 
   const handleFullscreen = () => {
@@ -171,7 +224,18 @@ export function CallPanel({
 
       {callType === "video" && isActive && (
         <div className="relative mb-4 aspect-video w-full overflow-hidden rounded-xl bg-slate-900">
-          <video ref={remoteVideoRef} autoPlay playsInline className="h-full w-full object-cover" />
+          <video
+            ref={remoteVideoRef}
+            autoPlay
+            playsInline
+            muted={speakerMuted || audioBlocked}
+            className="h-full w-full object-cover"
+          />
+          {remoteVideoCount === 0 && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-slate-400">
+              {callState === "connected" ? "Remote camera is off or unavailable" : "Waiting for remote video..."}
+            </div>
+          )}
           {localStream && (
             <video
               ref={localVideoRef}
@@ -201,6 +265,15 @@ export function CallPanel({
             <Button size="sm" variant={isMuted ? "destructive" : "secondary"} onClick={onToggleMute}>
               {isMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
               {isMuted ? "Unmute" : "Mute"}
+            </Button>
+            <Button
+              size="sm"
+              variant={speakerMuted ? "destructive" : "secondary"}
+              onClick={toggleSpeaker}
+              title={audioOutputs.length > 1 ? "Toggle Speaker / Switch Audio Output" : "Toggle Loud Speaker"}
+            >
+              {speakerMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              {speakerMuted ? "Speaker Off" : "Speaker"}
             </Button>
             {callType === "video" && (
               <>

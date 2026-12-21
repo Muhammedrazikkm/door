@@ -88,12 +88,17 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: audioConstraint,
-          video: { width: { ideal: 640, max: 854 }, height: { ideal: 480, max: 480 }, facingMode: facing },
+          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: facing },
         });
       } catch {
-        // Fallback to audio-only if device has no camera or camera is in use
-        stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint, video: false });
-        toast({ title: "Camera unavailable", description: "Continuing call with audio only.", variant: "warning" });
+        try {
+          // Retry with unconstrained video in case device rejected ideal/facingMode
+          stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint, video: true });
+        } catch {
+          // Fallback to audio-only if device has no camera or camera is in use
+          stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint, video: false });
+          toast({ title: "Camera unavailable", description: "Continuing call with audio only.", variant: "warning" });
+        }
       }
     } else {
       stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint, video: false });
@@ -193,7 +198,7 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
   }, []);
 
   const createPeerConnection = useCallback(
-    (callId: string, stream: MediaStream, iceServers: RTCIceServer[] = FREE_STUN_SERVERS) => {
+    (callId: string, stream: MediaStream, iceServers: RTCIceServer[] = FREE_STUN_SERVERS, callType: CallType = "audio") => {
       hasTurnServerRef.current = iceServers.some((s) => {
         const list = Array.isArray(s.urls) ? s.urls : [s.urls];
         return list.some((u) => typeof u === "string" && /^turns?:/i.test(u));
@@ -202,6 +207,10 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
       pcRef.current = pc;
 
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+      // Ensure video m-line is still negotiated even if this side has no camera
+      if (callType === "video" && stream.getVideoTracks().length === 0) {
+        pc.addTransceiver("video", { direction: "recvonly" });
+      }
 
       const inbound = new MediaStream();
       setRemoteStream(inbound);
@@ -339,7 +348,7 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
 
         const call = callData as CallRecord;
         callIdRef.current = call.id;
-        createPeerConnection(call.id, stream, iceServers);
+        createPeerConnection(call.id, stream, iceServers, callType);
         setActiveCall(call);
         transitionTo("ringing");
 
@@ -374,6 +383,7 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
     async (call: CallRecord) => {
       setErrorMessage(null);
       setElapsedSeconds(0);
+      setActiveCall(call);
       transitionTo("accepted");
       try {
         const [stream, iceServers] = await Promise.all([
@@ -386,7 +396,7 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
 
         const updatedCall = accepted as CallRecord;
         callIdRef.current = updatedCall.id;
-        const pc = createPeerConnection(updatedCall.id, stream, iceServers);
+        const pc = createPeerConnection(updatedCall.id, stream, iceServers, updatedCall.call_type);
         setActiveCall(updatedCall);
         transitionTo("connecting");
 
