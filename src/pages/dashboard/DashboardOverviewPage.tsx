@@ -31,6 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/badge";
 import { PageMeta } from "@/components/common/ErrorBoundary";
+import { APP_LIMITS } from "@/constants/limits";
 import { formatBytes, formatRelativeTime } from "@/utils/format";
 
 const CHART_COLORS = ["#0f766e", "#0284c7", "#d97706", "#7c3aed", "#db2777"];
@@ -65,7 +66,7 @@ export function DashboardOverviewPage() {
           supabase.from("calls").select("id, call_type, status, created_at").order("created_at", { ascending: false }).limit(50),
           supabase.from("delivery_requests").select("id, delivery_type, status, visitor_name, created_at").order("created_at", { ascending: false }).limit(20),
           supabase.from("property_members").select("id, is_suspended").eq("is_suspended", false),
-          supabase.from("storage_usage").select("estimated_bytes"),
+          supabase.from("storage_usage").select("property_id, estimated_bytes"),
           supabase.from("doorbell_events").select("id, visitor_name, status, created_at").order("created_at", { ascending: false }).limit(10),
         ]);
 
@@ -77,7 +78,10 @@ export function DashboardOverviewPage() {
       const missedCalls = (callsRes.data ?? []).filter((c) => c.status === "missed").length;
       const pendingDeliveries = (delivRes.data ?? []).filter((d) => ["requested", "acknowledged", "instructions_sent"].includes(d.status)).length;
       const incomingRequests = (doorbellRes.data ?? []).filter((d) => d.status === "pending").length;
-      const totalStorageBytes = (storageRes.data ?? []).reduce((sum, r) => sum + Number(r.estimated_bytes || 0), 0);
+      const ownedPropIds = new Set((propsRes.data ?? []).filter((p) => p.owner_id === user?.id).map((p) => p.id));
+      const totalStorageBytes = (storageRes.data ?? [])
+        .filter((r) => ownedPropIds.has(r.property_id))
+        .reduce((sum, r) => sum + Number(r.estimated_bytes || 0), 0);
 
       return {
         properties: propsRes.data ?? [],
@@ -167,7 +171,7 @@ export function DashboardOverviewPage() {
     { label: "Incoming Requests", value: s.incomingRequests, icon: Bell },
     { label: "Pending Deliveries", value: s.pendingDeliveries, icon: Package },
     { label: "Active Members", value: s.activeMembers, icon: Users },
-    { label: "Est. Storage Used", value: formatBytes(s.totalStorageBytes), icon: HardDrive },
+    { label: "Account Storage", value: `${formatBytes(s.totalStorageBytes)} / 100 MB`, icon: HardDrive },
   ];
 
   return (
@@ -188,6 +192,21 @@ export function DashboardOverviewPage() {
           </Button>
         </div>
       </div>
+
+      {s.totalStorageBytes >= APP_LIMITS.DEFAULT_USER_STORAGE_BYTES * 0.85 && (
+        <Card className="border-destructive/50 bg-destructive/10">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
+            <p className="text-destructive">
+              {s.totalStorageBytes >= APP_LIMITS.DEFAULT_USER_STORAGE_BYTES
+                ? "Your 100 MB account media quota is full. Delete old media or visitor data to resume photo, voice, and video uploads."
+                : "You are nearing your 100 MB account media storage limit."}
+            </p>
+            <Button asChild size="sm" variant="destructive">
+              <Link to="/dashboard/usage">Manage &amp; Delete Media</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Stat Cards */}
       <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">

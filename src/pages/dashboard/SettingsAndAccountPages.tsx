@@ -20,7 +20,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input, Label } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
 import { Badge, Progress } from "@/components/ui/badge";
-import { Switch } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Switch } from "@/components/ui/dialog";
 import { EmptyState, PageMeta } from "@/components/common/ErrorBoundary";
 import { toast } from "@/stores/toastStore";
 import { formatBytes, formatRelativeTime } from "@/utils/format";
@@ -29,45 +29,181 @@ import { Link, useNavigate } from "react-router-dom";
 
 export function UsageLimitsPage() {
   const { user } = useAuthStore();
+  const queryClient = useQueryClient();
+  const [clearingKey, setClearingKey] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{
+    scope: "media_only" | "all_visitor_data";
+    propertyId?: string;
+    propertyName?: string;
+  } | null>(null);
+
   const { data: storageRows = [] } = useQuery({
     queryKey: ["storage-usage", user?.id],
     enabled: Boolean(user),
     queryFn: async () => {
       const supabase = getSupabaseClient();
-      const { data } = await supabase.from("storage_usage").select("*, properties(name)");
-      return (data ?? []) as Array<StorageUsage & { properties?: { name: string } }>;
+      const { data } = await supabase
+        .from("storage_usage")
+        .select("*, properties(id, name, owner_id, is_archived)");
+      return (data ?? []) as Array<
+        StorageUsage & {
+          properties?: { id: string; name: string; owner_id: string; is_archived: boolean } | null;
+        }
+      >;
     },
   });
 
-  const budget = APP_LIMITS.DEFAULT_PROPERTY_STORAGE_BYTES;
+  const { data: limitSetting } = useQuery({
+    queryKey: ["system-limits-usage"],
+    enabled: Boolean(user),
+    queryFn: async () => {
+      const supabase = getSupabaseClient();
+      const { data } = await supabase.from("system_settings").select("value").eq("key", "limits").maybeSingle();
+      return (data?.value as Record<string, number> | undefined) ?? null;
+    },
+  });
+
+  const budget =
+    Number(limitSetting?.max_storage_per_user_bytes) ||
+    Number(limitSetting?.max_storage_per_property_bytes) ||
+    APP_LIMITS.DEFAULT_USER_STORAGE_BYTES;
+
+  const ownedRows = storageRows.filter((r) => r.properties?.owner_id === user?.id && !r.properties?.is_archived);
+  const accountTotals = ownedRows.reduce(
+    (acc, r) => ({
+      estimated_bytes: acc.estimated_bytes + Number(r.estimated_bytes || 0),
+      voice_bytes: acc.voice_bytes + Number(r.voice_bytes || 0),
+      video_bytes: acc.video_bytes + Number(r.video_bytes || 0),
+      photo_bytes: acc.photo_bytes + Number(r.photo_bytes || 0),
+      file_count: acc.file_count + Number(r.file_count || 0),
+    }),
+    { estimated_bytes: 0, voice_bytes: 0, video_bytes: 0, photo_bytes: 0, file_count: 0 }
+  );
+
+  const accountPct = Math.min(100, Math.round((accountTotals.estimated_bytes / budget) * 100));
+  const accountSeverity = getUsageSeverity(accountTotals.estimated_bytes, budget);
+
+  const executeClearData = async (scope: "media_only" | "all_visitor_data", propertyId?: string) => {
+    const opKey = `${scope}-${propertyId ?? "all"}`;
+    setClearingKey(opKey);
+    try {
+      const supabase = getSupabaseClient();
+      const { data: sess } = await supabase.auth.getSession();
+      const res = await fetch(`${env.supabaseUrl}/functions/v1/clear-user-data`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: env.supabaseKey,
+          Authorization: `Bearer ${sess.session?.access_token}`,
+        },
+        body: JSON.stringify({ scope, propertyId }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Failed to delete stored data");
+
+      toast({
+        title: scope === "all_visitor_data" ? "Visitor data & media deleted" : "Media files deleted",
+        description: `Removed ${json.deletedStorageFiles ?? 0} file(s) and freed storage quota.`,
+        variant: "success",
+      });
+      setConfirmAction(null);
+      queryClient.invalidateQueries({ queryKey: ["storage-usage"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-overview"] });
+      queryClient.invalidateQueries({ queryKey: ["visitor-history"] });
+      queryClient.invalidateQueries({ queryKey: ["conversations"] });
+    } catch (err) {
+      toast({
+        title: "Cleanup failed",
+        description: err instanceof Error ? err.message : "Could not delete stored data",
+        variant: "destructive",
+      });
+    } finally {
+      setClearingKey(null);
+    }
+  };
 
   return (
     <div className="space-y-6">
-      <PageMeta title="Free-Tier Usage & Limits" noIndex />
+      <PageMeta title="Usage & Storage Limits" noIndex />
       <div>
-        <h1 className="text-2xl font-bold">Free-Tier Usage & Storage Estimates</h1>
+        <h1 className="text-2xl font-bold">Account Storage & Usage Limits</h1>
         <p className="text-sm text-muted-foreground">
-          Application-level usage estimates protect zero-cost free-tier operation. Check your Supabase & Cloudflare dashboards for provider-level billing metrics.
+          Each user account includes {formatBytes(budget)} of visitor media storage. Uploaded photos, voice notes, and videos are automatically deleted after 7 days, while text chats and visitor logs are retained for 90 days.
         </p>
       </div>
+
+      {/* Account-wide 100 MB Storage Quota */}
+      <Card className={accountSeverity === "critical_95" ? "border-destructive/60" : undefined}>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-base flex items-center gap-2">
+              <HardDrive className="h-4 w-4 text-primary" /> My Account Media Quota ({formatBytes(budget)})
+            </CardTitle>
+            <Badge variant={accountSeverity === "critical_95" ? "destructive" : accountSeverity === "ok" ? "success" : "warning"}>
+              {accountPct}% used
+            </Badge>
+          </div>
+          <CardDescription>
+            Est. {formatBytes(accountTotals.estimated_bytes)} / {formatBytes(budget)} across {ownedRows.length} owned propert{ownedRows.length === 1 ? "y" : "ies"} ({accountTotals.file_count} files)
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <Progress value={accountPct} />
+          <div className="grid grid-cols-3 gap-2 text-xs text-muted-foreground">
+            <div>Voice: {formatBytes(accountTotals.voice_bytes)}</div>
+            <div>Video: {formatBytes(accountTotals.video_bytes)}</div>
+            <div>Photos: {formatBytes(accountTotals.photo_bytes)}</div>
+          </div>
+
+          {accountPct >= 85 && (
+            <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+              {accountPct >= 100
+                ? "Your 100 MB account media limit is reached. Visitors cannot upload new photos, voice, or video messages until you delete old media below (or wait for 7-day auto-expiry)."
+                : "You are approaching your 100 MB account media limit. You can delete existing media below to free space immediately."}
+            </div>
+          )}
+
+          {ownedRows.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={clearingKey !== null || accountTotals.file_count === 0}
+                onClick={() => setConfirmAction({ scope: "media_only" })}
+              >
+                <Trash2 className="h-4 w-4" />
+                {clearingKey === "media_only-all" ? "Deleting Media..." : "Delete All Media (Keep Text Logs)"}
+              </Button>
+              <Button
+                size="sm"
+                variant="destructive"
+                disabled={clearingKey !== null}
+                onClick={() => setConfirmAction({ scope: "all_visitor_data" })}
+              >
+                <Trash2 className="h-4 w-4" />
+                {clearingKey === "all_visitor_data-all" ? "Deleting Data..." : "Delete All Visitor Data & Media"}
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <div className="grid gap-4 md:grid-cols-2">
         {storageRows.map((row) => {
           const pct = Math.min(100, Math.round((row.estimated_bytes / budget) * 100));
-          const severity = getUsageSeverity(row.estimated_bytes, budget);
+          const isOwner = row.properties?.owner_id === user?.id;
+          const propOpKey = `media_only-${row.property_id}`;
           return (
             <Card key={row.id}>
               <CardHeader>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <CardTitle className="text-base flex items-center gap-2">
                     <HardDrive className="h-4 w-4 text-primary" /> {row.properties?.name || "Property"}
                   </CardTitle>
-                  <Badge variant={severity === "critical_95" ? "destructive" : severity === "ok" ? "success" : "warning"}>
-                    {pct}% used
-                  </Badge>
+                  <Badge variant="outline">{pct}% of 100 MB</Badge>
                 </div>
                 <CardDescription>
-                  Est. {formatBytes(row.estimated_bytes)} / {formatBytes(budget)} ({row.file_count} files)
+                  Est. {formatBytes(row.estimated_bytes)} ({row.file_count} files)
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
@@ -77,6 +213,24 @@ export function UsageLimitsPage() {
                   <div>Video: {formatBytes(row.video_bytes)}</div>
                   <div>Photos: {formatBytes(row.photo_bytes)}</div>
                 </div>
+                {isOwner && row.file_count > 0 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-8 px-2 text-xs text-destructive hover:text-destructive"
+                    disabled={clearingKey !== null}
+                    onClick={() =>
+                      setConfirmAction({
+                        scope: "media_only",
+                        propertyId: row.property_id,
+                        propertyName: row.properties?.name || "Property",
+                      })
+                    }
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {clearingKey === propOpKey ? "Clearing..." : "Clear Property Media"}
+                  </Button>
+                )}
               </CardContent>
             </Card>
           );
@@ -86,14 +240,55 @@ export function UsageLimitsPage() {
       <Card>
         <CardHeader><CardTitle className="text-base">Active Application Defaults</CardTitle></CardHeader>
         <CardContent className="grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+          <p>Account Media Limit: <strong>{formatBytes(budget)} per user</strong></p>
           <p>Text Message Max: <strong>2,000 chars</strong></p>
           <p>Voice Note Limit: <strong>60s / 1 MB</strong></p>
           <p>Video Note Limit: <strong>30s / 5 MB</strong></p>
           <p>Photo Target: <strong>500 KB (EXIF stripped)</strong></p>
-          <p>Live Call Max: <strong>10 minutes</strong></p>
-          <p>Media Retention: <strong>7 days auto-expiry</strong></p>
+          <p>Media Auto-Delete: <strong>7 days (text/logs 90 days)</strong></p>
         </CardContent>
       </Card>
+
+      {/* Confirmation Modal */}
+      <Dialog open={Boolean(confirmAction)} onOpenChange={(open) => { if (!open && !clearingKey) setConfirmAction(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="text-destructive">
+              {confirmAction?.scope === "all_visitor_data"
+                ? "Delete All Visitor Data & Media?"
+                : confirmAction?.propertyId
+                  ? `Clear Media for ${confirmAction.propertyName}?`
+                  : "Delete All Uploaded Media?"}
+            </DialogTitle>
+            <DialogDescription>
+              {confirmAction?.scope === "all_visitor_data"
+                ? "This will permanently delete all visitor photos, voice/video clips, text chats, visitor session logs, doorbell rings, call records, and delivery requests across your owned properties. Your account, properties, and QR codes will NOT be deleted."
+                : confirmAction?.propertyId
+                  ? `This will permanently delete all visitor photos, voice messages, and video clips for ${confirmAction.propertyName} and free up storage. Text messages and visitor logs will remain intact.`
+                  : "This will permanently delete all visitor photos, voice messages, and video clips across all your owned properties and reset your media storage quota. Text messages and visitor logs will remain intact."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={Boolean(clearingKey)}
+              onClick={() => setConfirmAction(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={Boolean(clearingKey) || !confirmAction}
+              onClick={() => confirmAction && executeClearData(confirmAction.scope, confirmAction.propertyId)}
+            >
+              <Trash2 className="h-4 w-4" />
+              {clearingKey ? "Deleting..." : "Confirm Delete"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

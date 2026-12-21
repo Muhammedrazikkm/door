@@ -5,6 +5,7 @@ import { canAnswerCallType, getUsageSeverity, hasPermission } from "@/utils/perm
 import { canTransitionCallState, isTerminalCallState } from "@/services/webrtc/callStateMachine";
 import { validateMediaFile } from "@/services/storage/mediaService";
 import { formatBytes, formatDurationSeconds } from "@/utils/format";
+import { APP_LIMITS } from "@/constants/limits";
 import type { PropertyMember } from "@/types/database";
 
 describe("Validation Schemas", () => {
@@ -166,5 +167,11 @@ describe("WebRTC State Machine & Media Limits", () => {
   it("formats durations and byte sizes accurately", () => {
     expect(formatDurationSeconds(65)).toBe("01:05");
     expect(formatBytes(1024)).toBe("1.0 KB");
+  });
+
+  it("configures 100 MB user storage quota, 7-day media retention, and 90-day text retention", () => {
+    expect(APP_LIMITS.DEFAULT_USER_STORAGE_BYTES).toBe(100 * 1024 * 1024);
+    expect(APP_LIMITS.MEDIA_RETENTION_DAYS).toBe(7);
+    expect(APP_LIMITS.TEXT_RETENTION_DAYS).toBe(90);
   });
 });

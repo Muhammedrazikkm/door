@@ -28,43 +28,66 @@ Deno.serve(async (req) => {
     }
 
     const admin = createServiceClient();
-
-    // 1. Fetch batch of expired media attachments (do not touch 'authorized' uploads < 1 hour old)
     const nowIso = new Date().toISOString();
-    const { data: expiredMedia } = await admin
-      .from("media_attachments")
-      .select("id, bucket_name, storage_path, property_id, media_kind, size_bytes")
-      .or(`expires_at.lte.${nowIso},upload_status.eq.expired`)
-      .neq("upload_status", "deleted")
-      .limit(100);
+    const staleAuthCutoff = new Date(Date.now() - 60 * 60 * 1000).toISOString();
 
     let deletedFiles = 0;
-    const grouped = new Map<string, string[]>();
-    for (const item of expiredMedia ?? []) {
-      const arr = grouped.get(item.bucket_name) ?? [];
-      arr.push(item.storage_path);
-      grouped.set(item.bucket_name, arr);
-    }
+    let markedRows = 0;
 
-    for (const [bucket, paths] of grouped.entries()) {
-      const { error: storageErr } = await admin.storage.from(bucket).remove(paths);
-      if (!storageErr) {
-        deletedFiles += paths.length;
+    // 1. Delete expired media (7 days old) and stale unfinalized uploads (>1h old) in batches
+    for (let batch = 0; batch < 25; batch++) {
+      const { data: expiredMedia, error: fetchErr } = await admin
+        .from("media_attachments")
+        .select("id, bucket_name, storage_path")
+        .neq("upload_status", "deleted")
+        .or(`expires_at.lte.${nowIso},upload_status.eq.expired,and(upload_status.eq.authorized,created_at.lte.${staleAuthCutoff})`)
+        .limit(100);
+
+      if (fetchErr) {
+        return jsonResponse({ error: fetchErr.message }, 500, origin);
       }
-    }
 
-    if ((expiredMedia ?? []).length > 0) {
-      const ids = (expiredMedia as Array<{ id: string }>).map((m) => m.id);
+      const rows = (expiredMedia ?? []) as Array<{ id: string; bucket_name: string; storage_path: string }>;
+      if (rows.length === 0) break;
+
+      const grouped = new Map<string, string[]>();
+      for (const item of rows) {
+        const arr = grouped.get(item.bucket_name) ?? [];
+        arr.push(item.storage_path);
+        grouped.set(item.bucket_name, arr);
+      }
+
+      for (const [bucket, paths] of grouped.entries()) {
+        const { error: storageErr } = await admin.storage.from(bucket).remove(paths);
+        if (!storageErr) {
+          deletedFiles += paths.length;
+        }
+      }
+
+      const ids = rows.map((m) => m.id);
       await admin.from("media_attachments").update({ upload_status: "deleted" }).in("id", ids);
+      markedRows += ids.length;
     }
 
-    // 2. Run database cleanup RPC
+    // 2. Run database cleanup RPC (recalculates storage_usage so 100 MB quota frees up, keeps text/visitor logs 90d)
     const { data: dbSummary, error: dbErr } = await admin.rpc("cleanup_expired_data");
     if (dbErr) {
       return jsonResponse({ error: dbErr.message }, 500, origin);
     }
 
-    return jsonResponse({ ok: true, deletedStorageFiles: deletedFiles, dbSummary }, 200, origin);
+    await admin
+      .from("retention_policies")
+      .update({
+        last_run_at: nowIso,
+        last_deleted_count: markedRows,
+      })
+      .eq("policy_key", "visitor_media");
+
+    return jsonResponse(
+      { ok: true, deletedStorageFiles: deletedFiles, markedMediaRows: markedRows, dbSummary },
+      200,
+      origin,
+    );
   } catch (err) {
     return jsonResponse({ error: err instanceof Error ? err.message : "Cleanup failed" }, 500, origin);
   }

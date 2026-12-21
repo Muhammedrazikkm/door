@@ -1,0 +1,25 @@
+name: Auto-Delete 7-Day Expired Media
+
+on:
+  schedule:
+    # Runs daily at 02:00 UTC
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Invoke Supabase cleanup-expired-data Edge Function
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          CLEANUP_CRON_SECRET: ${{ secrets.CLEANUP_CRON_SECRET }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$CLEANUP_CRON_SECRET" ]; then
+            echo "Missing SUPABASE_URL or CLEANUP_CRON_SECRET secret."
+            exit 1
+          fi
+          curl --fail --show-error --silent -X POST \
+            "$SUPABASE_URL/functions/v1/cleanup-expired-data" \
+            -H "Content-Type: application/json" \
+            -H "x-cleanup-secret: $CLEANUP_CRON_SECRET"
