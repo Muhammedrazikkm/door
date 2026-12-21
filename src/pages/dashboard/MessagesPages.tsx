@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, BellRing, CheckCircle2, MessageSquare } from "lucide-react";
+import { ArrowLeft, Ban, BellRing, CheckCircle2, MessageSquare } from "lucide-react";
 import { getSupabaseClient } from "@/services/supabase/client";
 import { useAuthStore } from "@/stores/authStore";
 import type { Conversation, DoorbellEvent } from "@/types/database";
@@ -54,6 +54,7 @@ export function MessagesInboxPage() {
   });
 
   const activeConv = conversations.find((c) => c.id === conversationId) ?? conversations[0] ?? null;
+  const isMobileDetailView = Boolean(conversationId && conversations.some((c) => c.id === conversationId));
 
   const { data: pendingDoorbells = [] } = useQuery({
     queryKey: ["doorbells-conv", activeConv?.session_id],
@@ -163,10 +164,12 @@ export function MessagesInboxPage() {
       {conversations.length === 0 ? (
         <EmptyState icon={MessageSquare} title="No conversations yet" description="When visitors scan a QR code and check in, their messages appear here." />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-12">
-          <Card className="lg:col-span-4">
-            <CardHeader className="pb-2"><CardTitle className="text-sm">Conversations</CardTitle></CardHeader>
-            <CardContent className="space-y-2 max-h-[600px] overflow-y-auto">
+        <div className="grid min-w-0 gap-4 lg:grid-cols-12">
+          <Card className={`min-w-0 lg:col-span-4 ${isMobileDetailView ? "hidden lg:block" : "block"}`}>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm">Conversations</CardTitle>
+            </CardHeader>
+            <CardContent className="max-h-[65vh] space-y-2 overflow-y-auto p-3 pt-0 sm:p-6 sm:pt-0 lg:max-h-[600px]">
               {conversations.map((c) => {
                 const name = c.visitor_sessions?.visitor_details?.full_name || "Visitor";
                 const isSelected = activeConv?.id === c.id;
@@ -175,18 +178,18 @@ export function MessagesInboxPage() {
                   <Link
                     key={c.id}
                     to={`/dashboard/messages/${c.id}`}
-                    className={`block rounded-lg border p-3 text-sm transition-colors ${
+                    className={`block min-w-0 rounded-lg border p-3 text-sm transition-colors ${
                       isSelected ? "border-primary bg-primary/5" : "hover:bg-muted/50"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold">{name}</span>
-                      <div className="flex items-center gap-1.5">
+                      <span className="min-w-0 truncate font-semibold">{name}</span>
+                      <div className="flex shrink-0 items-center gap-1.5">
                         {convStatus !== "open" && <Badge variant="secondary">{convStatus}</Badge>}
                         {c.unread_owner_count > 0 && <Badge>{c.unread_owner_count}</Badge>}
                       </div>
                     </div>
-                    <p className="text-xs text-muted-foreground">{c.properties?.name}</p>
+                    <p className="truncate text-xs text-muted-foreground">{c.properties?.name}</p>
                     <p className="mt-1 truncate text-xs text-muted-foreground">
                       {c.last_message_preview || "Checked in"} • {formatRelativeTime(c.last_message_at || c.created_at)}
                     </p>
@@ -196,21 +199,30 @@ export function MessagesInboxPage() {
             </CardContent>
           </Card>
 
-          <div className="space-y-3 lg:col-span-8">
+          <div className={`min-w-0 space-y-3 lg:col-span-8 ${isMobileDetailView ? "block" : "hidden lg:block"}`}>
             {activeConv && user && (() => {
               const activeStatus = getConversationDisplayStatus(activeConv);
               const isOpen = activeStatus === "open";
               return (
               <>
-                <Card>
-                  <CardContent className="flex flex-wrap items-center justify-between gap-2 p-4">
-                    <div>
-                      <p className="font-semibold">
-                        {activeConv.visitor_sessions?.visitor_details?.full_name || "Visitor"}
-                      </p>
-                      <p className="text-xs text-muted-foreground">{activeConv.properties?.name} • Status: {activeStatus}</p>
+                <Card className="min-w-0">
+                  <CardContent className="flex flex-col gap-3 p-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:p-4">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <Button asChild size="sm" variant="ghost" className="shrink-0 px-2 lg:hidden">
+                        <Link to="/dashboard/messages" aria-label="Back to conversations">
+                          <ArrowLeft className="h-4 w-4" />
+                        </Link>
+                      </Button>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-semibold">
+                          {activeConv.visitor_sessions?.visitor_details?.full_name || "Visitor"}
+                        </p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {activeConv.properties?.name} • Status: {activeStatus}
+                        </p>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       {pendingDoorbells.find((d) => d.status === "pending") && (
                         <Button
                           size="sm"

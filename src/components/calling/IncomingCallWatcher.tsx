@@ -1,13 +1,20 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Phone, PhoneIncoming, PhoneOff, Video } from "lucide-react";
+import { Phone, PhoneIncoming, PhoneOff, Video, Volume2 } from "lucide-react";
 import { getSupabaseClient } from "@/services/supabase/client";
 import { env } from "@/lib/env";
 import { useAuthStore } from "@/stores/authStore";
 import type { CallRecord } from "@/types/database";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  registerCallSoundUnlocker,
+  startIncomingRingtone,
+  stopIncomingRingtone,
+  subscribeRingtoneBlocked,
+  unlockCallSound,
+} from "@/utils/ringtone";
 
 interface IncomingCallRow extends CallRecord {
   properties?: { name: string } | null;
@@ -17,45 +24,23 @@ interface IncomingCallRow extends CallRecord {
   } | null;
 }
 
-function playRingChime() {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const playTone = (freq: number, start: number, dur: number) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, start);
-      gain.gain.setValueAtTime(0.08, start);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + dur);
-    };
-    playTone(659.25, now, 0.18);
-    playTone(880, now + 0.2, 0.26);
-    window.setTimeout(() => {
-      ctx.close().catch(() => {});
-    }, 700);
-  } catch {
-    // Ignore autoplay restrictions before first user interaction
-  }
-}
-
 export function IncomingCallWatcher() {
   const { user } = useAuthStore();
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const callsEnabled = env.enableAudioCalls || env.enableVideoCalls;
+  const [soundBlocked, setSoundBlocked] = useState(false);
+
+  useEffect(() => {
+    registerCallSoundUnlocker();
+    return subscribeRingtoneBlocked(setSoundBlocked);
+  }, []);
 
   const { data: incomingCalls = [] } = useQuery({
     queryKey: ["incoming-calls-global", user?.id],
     enabled: Boolean(user && callsEnabled),
-    refetchInterval: 10_000,
+    refetchInterval: 4_000,
     queryFn: async () => {
       const supabase = getSupabaseClient();
       const nowIso = new Date().toISOString();
@@ -111,12 +96,18 @@ export function IncomingCallWatcher() {
     });
   }, [incomingCalls, queryClient]);
 
+  const activeRingId = activeRing?.id ?? null;
+
   useEffect(() => {
-    if (!activeRing) return;
-    playRingChime();
-    const id = window.setInterval(playRingChime, 2600);
-    return () => window.clearInterval(id);
-  }, [activeRing]);
+    if (!callsEnabled || !activeRingId) {
+      stopIncomingRingtone();
+      return;
+    }
+    startIncomingRingtone();
+    return () => {
+      stopIncomingRingtone();
+    };
+  }, [activeRingId, callsEnabled]);
 
   if (!callsEnabled || !activeRing || location.pathname === "/dashboard/calls") {
     return null;
@@ -127,6 +118,7 @@ export function IncomingCallWatcher() {
   const entranceLabel = activeRing.qr_codes?.label;
 
   const handleDecline = async () => {
+    stopIncomingRingtone();
     const supabase = getSupabaseClient();
     await supabase.rpc("update_call_state", {
       p_call_id: activeRing.id,
@@ -155,11 +147,26 @@ export function IncomingCallWatcher() {
             </div>
           </div>
 
+          {soundBlocked && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="w-full"
+              onClick={() => unlockCallSound()}
+            >
+              <Volume2 className="h-4 w-4" /> Enable Ringtone Sound
+            </Button>
+          )}
+
           <div className="flex gap-2">
             <Button
               size="sm"
               className="flex-1"
-              onClick={() => navigate(`/dashboard/calls?accept=${activeRing.id}`)}
+              onClick={() => {
+                stopIncomingRingtone();
+                unlockCallSound();
+                navigate(`/dashboard/calls?accept=${activeRing.id}`);
+              }}
             >
               <Phone className="h-4 w-4" /> Accept
             </Button>

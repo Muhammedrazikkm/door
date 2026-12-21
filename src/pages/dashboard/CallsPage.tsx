@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Phone, PhoneIncoming, PhoneOff, Video } from "lucide-react";
+import { Phone, PhoneIncoming, PhoneOff, Video, Volume2 } from "lucide-react";
+import { stopIncomingRingtone, subscribeRingtoneBlocked, unlockCallSound } from "@/utils/ringtone";
 import { getSupabaseClient } from "@/services/supabase/client";
 import { env } from "@/lib/env";
 import { useAuthStore } from "@/stores/authStore";
@@ -68,7 +69,12 @@ export function CallsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const autoAcceptedRef = useRef<string | null>(null);
   const expiredMarkedRef = useRef<Set<string>>(new Set());
+  const [soundBlocked, setSoundBlocked] = useState(false);
   const acceptId = searchParams.get("accept");
+
+  useEffect(() => {
+    return subscribeRingtoneBlocked(setSoundBlocked);
+  }, []);
 
   const { data: calls = [] } = useQuery({
     queryKey: ["calls", user?.id],
@@ -178,6 +184,14 @@ export function CallsPage() {
       {/* Incoming Ringing Calls */}
       {incomingCalls.length > 0 && callHook.callState === "idle" && (
         <div className="space-y-3">
+          {soundBlocked && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+              <span>Browser paused ringtone playback before interaction.</span>
+              <Button size="sm" variant="secondary" onClick={() => unlockCallSound()}>
+                <Volume2 className="h-4 w-4" /> Enable Ringtone Sound
+              </Button>
+            </div>
+          )}
           {incomingCalls.map((c) => (
             <Card key={c.id} className="border-primary bg-primary/5">
               <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4">
@@ -195,10 +209,22 @@ export function CallsPage() {
                   </div>
                 </div>
                 <div className="flex gap-2">
-                  <Button onClick={() => callHook.acceptIncomingCall(c)}>
+                  <Button
+                    onClick={() => {
+                      stopIncomingRingtone();
+                      unlockCallSound();
+                      callHook.acceptIncomingCall(c);
+                    }}
+                  >
                     <Phone className="h-4 w-4" /> Accept Call
                   </Button>
-                  <Button variant="destructive" onClick={() => callHook.rejectIncomingCall(c.id)}>
+                  <Button
+                    variant="destructive"
+                    onClick={() => {
+                      stopIncomingRingtone();
+                      callHook.rejectIncomingCall(c.id);
+                    }}
+                  >
                     <PhoneOff className="h-4 w-4" /> Decline
                   </Button>
                 </div>

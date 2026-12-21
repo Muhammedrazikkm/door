@@ -208,23 +208,23 @@ export function ConversationThread({
   };
 
   return (
-    <div className="flex flex-col rounded-xl border bg-card">
-      <div className="max-h-[420px] min-h-[240px] flex-1 space-y-3 overflow-y-auto p-4">
+    <div className="flex w-full min-w-0 flex-col overflow-hidden rounded-xl border bg-card">
+      <div className="max-h-[55vh] min-h-[240px] flex-1 space-y-3 overflow-y-auto p-3 sm:max-h-[420px] sm:p-4">
         {messages.length === 0 ? (
           <p className="py-8 text-center text-xs text-muted-foreground">No messages yet. Start the conversation below.</p>
         ) : (
           messages.map((m) => {
             const isMine = m.sender_user_id === currentUserId;
             return (
-              <div key={m.id} className={`flex flex-col ${isMine ? "items-end" : "items-start"}`}>
+              <div key={m.id} className={`flex min-w-0 flex-col ${isMine ? "items-end" : "items-start"}`}>
                 <div
-                  className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-sm ${
+                  className={`max-w-[90%] min-w-0 overflow-hidden rounded-2xl px-3.5 py-2 text-sm sm:max-w-[85%] ${
                     isMine ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"
                   }`}
                 >
-                  <div className="mb-0.5 flex items-center justify-between gap-3 text-[11px] opacity-80">
-                    <span className="font-semibold">{m.sender_display_name}</span>
-                    <span>{formatRelativeTime(m.created_at)}</span>
+                  <div className="mb-0.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] opacity-80">
+                    <span className="truncate font-semibold">{m.sender_display_name}</span>
+                    <span className="shrink-0">{formatRelativeTime(m.created_at)}</span>
                   </div>
                   {m.is_deleted ? (
                     <p className="italic opacity-75">Message deleted</p>
@@ -297,7 +297,7 @@ export function ConversationThread({
         className="border-t p-3"
       >
         {showEmojis && (
-          <div className="mb-2 flex gap-2">
+          <div className="mb-2 flex flex-wrap gap-2">
             {QUICK_EMOJIS.map((em) => (
               <button
                 key={em}
@@ -310,8 +310,8 @@ export function ConversationThread({
             ))}
           </div>
         )}
-        <div className="flex items-end gap-2">
-          <Button type="button" size="icon" variant="ghost" onClick={() => setShowEmojis((s) => !s)} aria-label="Insert emoji">
+        <div className="flex min-w-0 items-end gap-1.5 sm:gap-2">
+          <Button type="button" size="icon" variant="ghost" className="shrink-0" onClick={() => setShowEmojis((s) => !s)} aria-label="Insert emoji">
             <Smile className="h-4 w-4" />
           </Button>
           <Textarea
@@ -329,9 +329,9 @@ export function ConversationThread({
             placeholder={disabled ? "Conversation closed" : "Write a message... (Shift+Enter for new line)"}
             disabled={disabled || sending}
             maxLength={APP_LIMITS.MAX_TEXT_LENGTH}
-            className="min-h-[44px] max-h-32 resize-none"
+            className="min-h-[44px] max-h-32 min-w-0 flex-1 resize-none"
           />
-          <Button type="submit" disabled={disabled || sending || !text.trim()}>
+          <Button type="submit" className="shrink-0" disabled={disabled || sending || !text.trim()}>
             <Send className="h-4 w-4" />
           </Button>
         </div>

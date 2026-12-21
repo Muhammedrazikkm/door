@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatDurationSeconds } from "@/utils/format";
 import { toast } from "@/stores/toastStore";
+import { startOutgoingRingback, stopOutgoingRingback, unlockCallSound } from "@/utils/ringtone";
 
 interface CallPanelProps {
   callState: CallMachineState;
@@ -82,7 +83,18 @@ export function CallPanel({
       .catch(() => {});
   }, [canSelectSink, isActive]);
 
+  useEffect(() => {
+    if (callState === "ringing") {
+      startOutgoingRingback();
+      return () => {
+        stopOutgoingRingback();
+      };
+    }
+    stopOutgoingRingback();
+  }, [callState]);
+
   const tryPlayRemoteMedia = () => {
+    unlockCallSound();
     const el = callType === "video" ? remoteVideoRef.current : remoteAudioRef.current;
     if (!el || !remoteStream) return;
     el.muted = speakerMuted;
@@ -100,6 +112,7 @@ export function CallPanel({
   };
 
   const toggleSpeaker = async () => {
+    unlockCallSound();
     const nextMuted = !speakerMuted;
     setSpeakerMuted(nextMuted);
 

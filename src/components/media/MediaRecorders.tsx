@@ -561,9 +561,9 @@ export function MediaAttachmentPlayer({ attachment }: { attachment: MediaAttachm
   }
 
   return (
-    <div className="mt-1.5 space-y-2 rounded-lg border bg-background/70 p-2 text-foreground">
+    <div className="mt-1.5 max-w-full space-y-2 overflow-hidden rounded-lg border bg-background/70 p-2 text-foreground">
       {!signedUrl ? (
-        <Button size="sm" variant="outline" onClick={loadSigned} disabled={loading}>
+        <Button size="sm" variant="outline" className="h-auto max-w-full whitespace-normal py-1.5 text-left" onClick={loadSigned} disabled={loading}>
           {loading ? "Authorizing..." : `Load ${attachment.media_kind} (${formatBytes(attachment.size_bytes)})`}
         </Button>
       ) : attachment.media_kind === "voice" ? (
@@ -572,7 +572,7 @@ export function MediaAttachmentPlayer({ attachment }: { attachment: MediaAttachm
             ref={audioRef}
             controls
             src={signedUrl}
-            className="h-9 w-full max-w-xs"
+            className="h-9 w-full max-w-full sm:max-w-xs"
             onPlay={() => {
               if (audioRef.current) audioRef.current.playbackRate = speed;
             }}

@@ -6,6 +6,7 @@ import { toast } from "@/stores/toastStore";
 import type { CallRecord, CallType } from "@/types/database";
 import type { CallMachineState } from "@/types/app";
 import { canTransitionCallState, isTerminalCallState } from "@/services/webrtc/callStateMachine";
+import { unlockCallSound } from "@/utils/ringtone";
 
 interface UseWebRTCCallOptions {
   userId: string | undefined;
@@ -331,6 +332,7 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
   // Visitor starts a call
   const startOutgoingCall = useCallback(
     async (sessionId: string, callType: CallType) => {
+      unlockCallSound();
       setErrorMessage(null);
       setElapsedSeconds(0);
       transitionTo("requesting");
@@ -381,6 +383,7 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
   // Homeowner / member accepts an incoming call atomically
   const acceptIncomingCall = useCallback(
     async (call: CallRecord) => {
+      unlockCallSound();
       setErrorMessage(null);
       setElapsedSeconds(0);
       setActiveCall(call);
