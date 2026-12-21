@@ -92,6 +92,9 @@ verify_jwt = false
 [functions.clear-user-data]
 verify_jwt = true
 
+[functions.get-ice-servers]
+verify_jwt = true
+
 [functions.delete-user-account]
 verify_jwt = true
 

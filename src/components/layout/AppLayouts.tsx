@@ -27,6 +27,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { IncomingCallWatcher } from "@/components/calling/IncomingCallWatcher";
 import { LanguageSwitcher, ThemeToggle } from "@/components/common/CommonControls";
 import { env } from "@/lib/env";
 import { getSupabaseClient } from "@/services/supabase/client";
@@ -285,6 +286,8 @@ export function DashboardLayout() {
         </main>
       </div>
 
+      <IncomingCallWatcher />
+
       <LogoutConfirmDialog
         open={logoutConfirmOpen}
         loading={loggingOut}
@@ -396,6 +399,8 @@ export function AdminLayout() {
           <Outlet />
         </main>
       </div>
+
+      <IncomingCallWatcher />
 
       <LogoutConfirmDialog
         open={logoutConfirmOpen}

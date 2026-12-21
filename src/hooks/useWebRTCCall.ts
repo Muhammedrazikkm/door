@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FREE_STUN_SERVERS } from "@/constants/limits";
+import { env } from "@/lib/env";
 import { getSupabaseClient } from "@/services/supabase/client";
 import type { CallRecord, CallType } from "@/types/database";
 import type { CallMachineState } from "@/types/app";
@@ -30,6 +31,8 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
   const ringTimerRef = useRef<number | null>(null);
   const maxTimerRef = useRef<number | null>(null);
   const durationTickRef = useRef<number | null>(null);
+  const iceRestartTimerRef = useRef<number | null>(null);
+  const lastIceRestartRef = useRef<number>(0);
 
   const transitionTo = useCallback((next: CallMachineState) => {
     setCallState((prev) => (canTransitionCallState(prev, next) ? next : prev));
@@ -39,9 +42,11 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
     if (ringTimerRef.current) window.clearTimeout(ringTimerRef.current);
     if (maxTimerRef.current) window.clearTimeout(maxTimerRef.current);
     if (durationTickRef.current) window.clearInterval(durationTickRef.current);
+    if (iceRestartTimerRef.current) window.clearTimeout(iceRestartTimerRef.current);
     ringTimerRef.current = null;
     maxTimerRef.current = null;
     durationTickRef.current = null;
+    iceRestartTimerRef.current = null;
 
     if (localStreamRef.current) {
       localStreamRef.current.getTracks().forEach((t) => t.stop());
@@ -93,9 +98,65 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
     [userId]
   );
 
+  const resolveIceServers = useCallback(async (): Promise<RTCIceServer[]> => {
+    if (!env.enableTurn) {
+      return FREE_STUN_SERVERS;
+    }
+
+    const fallbackIceServers: RTCIceServer[] = [...FREE_STUN_SERVERS];
+    if (env.turnUrls && env.turnUsername && env.turnCredential) {
+      const urls = env.turnUrls.split(",").map((u) => u.trim()).filter(Boolean);
+      if (urls.length > 0) {
+        fallbackIceServers.push({
+          urls,
+          username: env.turnUsername,
+          credential: env.turnCredential,
+        });
+      }
+    }
+
+    if (!env.supabaseUrl || !env.supabaseKey) {
+      return fallbackIceServers;
+    }
+    try {
+      const supabase = getSupabaseClient();
+      const { data: sess } = await supabase.auth.getSession();
+      const token = sess.session?.access_token;
+      if (!token) return fallbackIceServers;
+
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 2500);
+      const res = await fetch(`${env.supabaseUrl}/functions/v1/get-ice-servers`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: env.supabaseKey,
+          Authorization: `Bearer ${token}`,
+        },
+        signal: controller.signal,
+      });
+      window.clearTimeout(timer);
+      if (!res.ok) return fallbackIceServers;
+
+      const json = (await res.json()) as { iceServers?: RTCIceServer[]; turnProvider?: string };
+      if (Array.isArray(json.iceServers) && json.iceServers.length > 0) {
+        if (json.turnProvider && json.turnProvider !== "none") {
+          return json.iceServers;
+        }
+        if (fallbackIceServers.length > FREE_STUN_SERVERS.length) {
+          return fallbackIceServers;
+        }
+        return json.iceServers;
+      }
+    } catch {
+      // Fallback gracefully to configured TURN / STUN
+    }
+    return fallbackIceServers;
+  }, []);
+
   const createPeerConnection = useCallback(
-    (callId: string, stream: MediaStream) => {
-      const pc = new RTCPeerConnection({ iceServers: FREE_STUN_SERVERS });
+    (callId: string, stream: MediaStream, iceServers: RTCIceServer[] = FREE_STUN_SERVERS) => {
+      const pc = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 4 });
       pcRef.current = pc;
 
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
@@ -119,6 +180,10 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
         if (state === "checking") {
           transitionTo("connecting");
         } else if (state === "connected" || state === "completed") {
+          if (iceRestartTimerRef.current) {
+            window.clearTimeout(iceRestartTimerRef.current);
+            iceRestartTimerRef.current = null;
+          }
           transitionTo("connected");
           setNetworkQuality("good");
           if (ringTimerRef.current) window.clearTimeout(ringTimerRef.current);
@@ -134,10 +199,26 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
         } else if (state === "disconnected") {
           transitionTo("reconnecting");
           setNetworkQuality("poor");
+          if (role === "member" && Date.now() - lastIceRestartRef.current > 5000) {
+            if (iceRestartTimerRef.current) window.clearTimeout(iceRestartTimerRef.current);
+            iceRestartTimerRef.current = window.setTimeout(async () => {
+              if (pcRef.current === pc && pc.iceConnectionState === "disconnected") {
+                try {
+                  lastIceRestartRef.current = Date.now();
+                  pc.restartIce?.();
+                  const offer = await pc.createOffer({ iceRestart: true });
+                  await pc.setLocalDescription(offer);
+                  await sendSignal(callId, "ice_restart", offer);
+                } catch {
+                  // Ignore transient ICE restart failure
+                }
+              }
+            }, 1500);
+          }
         } else if (state === "failed") {
           transitionTo("failed");
           setErrorMessage(
-            "Direct peer-to-peer WebRTC connection failed (common on strict mobile or corporate NAT without TURN). Please send a recorded voice message or text chat."
+            "Live WebRTC connection could not be established across these networks. Please send a recorded voice message or text chat."
           );
           const supabase = getSupabaseClient();
           await supabase.rpc("update_call_state", { p_call_id: callId, p_new_status: "failed", p_reason: "ice_failed" });
@@ -148,7 +229,7 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
 
       return pc;
     },
-    [onCallEnded, sendSignal, stopAllMediaAndTimers, transitionTo]
+    [onCallEnded, role, sendSignal, stopAllMediaAndTimers, transitionTo]
   );
 
   // Visitor starts a call
@@ -158,7 +239,10 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
       setElapsedSeconds(0);
       transitionTo("requesting");
       try {
-        const stream = await acquireMedia(callType, facingMode);
+        const [stream, iceServers] = await Promise.all([
+          acquireMedia(callType, facingMode),
+          resolveIceServers(),
+        ]);
         const supabase = getSupabaseClient();
         const { data: callData, error } = await supabase.rpc("create_call_request", {
           p_session_id: sessionId,
@@ -171,7 +255,7 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
         setActiveCall(call);
         transitionTo("ringing");
 
-        createPeerConnection(call.id, stream);
+        createPeerConnection(call.id, stream, iceServers);
 
         ringTimerRef.current = window.setTimeout(async () => {
           if (callIdRef.current === call.id) {
@@ -196,7 +280,7 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
         transitionTo("failed");
       }
     },
-    [acquireMedia, createPeerConnection, facingMode, onCallEnded, stopAllMediaAndTimers, transitionTo]
+    [acquireMedia, createPeerConnection, facingMode, onCallEnded, resolveIceServers, stopAllMediaAndTimers, transitionTo]
   );
 
   // Homeowner / member accepts an incoming call atomically
@@ -205,7 +289,10 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
       setErrorMessage(null);
       setElapsedSeconds(0);
       try {
-        const stream = await acquireMedia(call.call_type, facingMode);
+        const [stream, iceServers] = await Promise.all([
+          acquireMedia(call.call_type, facingMode),
+          resolveIceServers(),
+        ]);
         const supabase = getSupabaseClient();
         const { data: accepted, error } = await supabase.rpc("accept_call_atomically", { p_call_id: call.id });
         if (error) throw new Error(error.message);
@@ -215,7 +302,7 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
         setActiveCall(updatedCall);
         transitionTo("connecting");
 
-        const pc = createPeerConnection(updatedCall.id, stream);
+        const pc = createPeerConnection(updatedCall.id, stream, iceServers);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         await sendSignal(updatedCall.id, "offer", offer);
@@ -226,7 +313,7 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
         transitionTo("failed");
       }
     },
-    [acquireMedia, createPeerConnection, facingMode, sendSignal, stopAllMediaAndTimers, transitionTo]
+    [acquireMedia, createPeerConnection, facingMode, resolveIceServers, sendSignal, stopAllMediaAndTimers, transitionTo]
   );
 
   const rejectIncomingCall = useCallback(
@@ -334,7 +421,7 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
           const pc = pcRef.current;
           if (!pc) return;
 
-          if (sig.signal_type === "offer" && role === "visitor") {
+          if ((sig.signal_type === "offer" || sig.signal_type === "ice_restart") && role === "visitor") {
             await pc.setRemoteDescription(new RTCSessionDescription(sig.payload as RTCSessionDescriptionInit));
             for (const c of pendingIceRef.current) {
               await pc.addIceCandidate(new RTCIceCandidate(c));

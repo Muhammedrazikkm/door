@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Phone, PhoneIncoming, PhoneOff, Video } from "lucide-react";
 import { getSupabaseClient } from "@/services/supabase/client";
@@ -13,9 +14,20 @@ import { useWebRTCCall } from "@/hooks/useWebRTCCall";
 import { EmptyState, PageMeta } from "@/components/common/ErrorBoundary";
 import { formatDurationSeconds, formatRelativeTime } from "@/utils/format";
 
+interface CallRow extends CallRecord {
+  properties?: { name: string } | null;
+  qr_codes?: { label: string } | null;
+  visitor_sessions?: {
+    visitor_details?: { full_name: string } | null;
+  } | null;
+}
+
 export function CallsPage() {
   const { user } = useAuthStore();
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const autoAcceptedRef = useRef<string | null>(null);
+  const acceptId = searchParams.get("accept");
 
   const { data: calls = [] } = useQuery({
     queryKey: ["calls", user?.id],
@@ -24,11 +36,11 @@ export function CallsPage() {
       const supabase = getSupabaseClient();
       const { data, error } = await supabase
         .from("calls")
-        .select("*")
+        .select("*, properties(name), qr_codes(label), visitor_sessions(visitor_details(full_name))")
         .order("created_at", { ascending: false })
         .limit(50);
       if (error) throw error;
-      return data as CallRecord[];
+      return data as CallRow[];
     },
   });
 
@@ -52,7 +64,19 @@ export function CallsPage() {
   }, [queryClient]);
 
   const callsEnabled = env.enableAudioCalls || env.enableVideoCalls;
-  const incomingCalls = callsEnabled ? calls.filter((c) => ["requesting", "ringing"].includes(c.status)) : [];
+  const nowMs = Date.now();
+  const incomingCalls = callsEnabled
+    ? calls.filter((c) => ["requesting", "ringing"].includes(c.status) && new Date(c.expires_at).getTime() > nowMs)
+    : [];
+
+  useEffect(() => {
+    if (!acceptId || callHook.callState !== "idle" || autoAcceptedRef.current === acceptId) return;
+    const match = incomingCalls.find((c) => c.id === acceptId);
+    if (!match) return;
+    autoAcceptedRef.current = acceptId;
+    setSearchParams({}, { replace: true });
+    callHook.acceptIncomingCall(match);
+  }, [acceptId, callHook, incomingCalls, setSearchParams]);
 
   return (
     <div className="space-y-6">
@@ -101,8 +125,12 @@ export function CallsPage() {
                     {c.call_type === "video" ? <Video className="h-5 w-5" /> : <PhoneIncoming className="h-5 w-5" />}
                   </div>
                   <div>
-                    <p className="font-semibold capitalize">Incoming {c.call_type} Call</p>
-                    <p className="text-xs text-muted-foreground">Started {formatRelativeTime(c.created_at)}</p>
+                    <p className="font-semibold capitalize">
+                      Incoming {c.call_type} Call — {c.visitor_sessions?.visitor_details?.full_name || "Visitor"}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {c.properties?.name}{c.qr_codes?.label ? ` (${c.qr_codes.label})` : ""} • Started {formatRelativeTime(c.created_at)}
+                    </p>
                   </div>
                 </div>
                 <div className="flex gap-2">
@@ -135,8 +163,12 @@ export function CallsPage() {
                   <div className="flex items-center gap-2.5">
                     {c.call_type === "video" ? <Video className="h-4 w-4 text-primary" /> : <Phone className="h-4 w-4 text-primary" />}
                     <div>
-                      <p className="font-medium capitalize">{c.call_type} Call</p>
-                      <p className="text-xs text-muted-foreground">{new Date(c.created_at).toLocaleString()}</p>
+                      <p className="font-medium capitalize">
+                        {c.call_type} Call — {c.visitor_sessions?.visitor_details?.full_name || "Visitor"}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {c.properties?.name ? `${c.properties.name} • ` : ""}{new Date(c.created_at).toLocaleString()}
+                      </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-3">

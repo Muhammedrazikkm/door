@@ -11,6 +11,9 @@ export const env = {
   enableVideoCalls: import.meta.env.VITE_ENABLE_VIDEO_CALLS === "true",
   enableWebPush: import.meta.env.VITE_ENABLE_WEB_PUSH !== "false",
   enableTurn: import.meta.env.VITE_ENABLE_TURN === "true",
+  turnUrls: (import.meta.env.VITE_TURN_URLS || "") as string,
+  turnUsername: (import.meta.env.VITE_TURN_USERNAME || "") as string,
+  turnCredential: (import.meta.env.VITE_TURN_CREDENTIAL || "") as string,
 };
 
 export const isSupabaseConfigured = Boolean(env.supabaseUrl && env.supabaseKey);
