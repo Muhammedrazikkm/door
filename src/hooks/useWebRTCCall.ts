@@ -33,7 +33,16 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
   const maxTimerRef = useRef<number | null>(null);
   const durationTickRef = useRef<number | null>(null);
   const iceRestartTimerRef = useRef<number | null>(null);
+  const connectWatchdogRef = useRef<number | null>(null);
   const lastIceRestartRef = useRef<number>(0);
+  const hasTurnServerRef = useRef<boolean>(false);
+  const onCallEndedRef = useRef(onCallEnded);
+  const processedSignalIdsRef = useRef<Set<string>>(new Set());
+  const channelRef = useRef<ReturnType<ReturnType<typeof getSupabaseClient>["channel"]> | null>(null);
+
+  useEffect(() => {
+    onCallEndedRef.current = onCallEnded;
+  }, [onCallEnded]);
 
   const transitionTo = useCallback((next: CallMachineState) => {
     setCallState((prev) => (canTransitionCallState(prev, next) ? next : prev));
@@ -44,10 +53,12 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
     if (maxTimerRef.current) window.clearTimeout(maxTimerRef.current);
     if (durationTickRef.current) window.clearInterval(durationTickRef.current);
     if (iceRestartTimerRef.current) window.clearTimeout(iceRestartTimerRef.current);
+    if (connectWatchdogRef.current) window.clearTimeout(connectWatchdogRef.current);
     ringTimerRef.current = null;
     maxTimerRef.current = null;
     durationTickRef.current = null;
     iceRestartTimerRef.current = null;
+    connectWatchdogRef.current = null;
 
     if (localStreamRef.current) {
       localStreamRef.current.getTracks().forEach((t) => t.stop());
@@ -64,6 +75,7 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
       pcRef.current = null;
     }
     pendingIceRef.current = [];
+    processedSignalIdsRef.current.clear();
   }, []);
 
   const acquireMedia = useCallback(async (type: CallType, facing: "user" | "environment" = "user") => {
@@ -89,12 +101,29 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
     async (callId: string, signalType: "offer" | "answer" | "ice_candidate" | "ice_restart" | "hangup", payload: unknown) => {
       if (!userId) return;
       const supabase = getSupabaseClient();
-      await supabase.from("call_signaling").insert({
-        call_id: callId,
-        sender_user_id: userId,
-        signal_type: signalType,
-        payload,
-      });
+      const { data, error } = await supabase
+        .from("call_signaling")
+        .insert({
+          call_id: callId,
+          sender_user_id: userId,
+          signal_type: signalType,
+          payload,
+        })
+        .select("id")
+        .maybeSingle();
+
+      if (!error) {
+        channelRef.current?.send({
+          type: "broadcast",
+          event: "signal",
+          payload: {
+            id: data?.id,
+            sender_user_id: userId,
+            signal_type: signalType,
+            payload,
+          },
+        });
+      }
     },
     [userId]
   );
@@ -157,6 +186,10 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
 
   const createPeerConnection = useCallback(
     (callId: string, stream: MediaStream, iceServers: RTCIceServer[] = FREE_STUN_SERVERS) => {
+      hasTurnServerRef.current = iceServers.some((s) => {
+        const list = Array.isArray(s.urls) ? s.urls : [s.urls];
+        return list.some((u) => typeof u === "string" && /^turns?:/i.test(u));
+      });
       const pc = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 4 });
       pcRef.current = pc;
 
@@ -166,7 +199,12 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
       setRemoteStream(inbound);
 
       pc.ontrack = (event) => {
-        event.streams[0]?.getTracks().forEach((t) => inbound.addTrack(t));
+        const tracks = event.streams[0]?.getTracks() ?? [event.track];
+        tracks.forEach((t) => {
+          if (t && !inbound.getTracks().some((existing) => existing.id === t.id)) {
+            inbound.addTrack(t);
+          }
+        });
         setRemoteStream(new MediaStream(inbound.getTracks()));
       };
 
@@ -176,27 +214,58 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
         }
       };
 
+      let connectedMarked = false;
+      const markConnected = async () => {
+        if (iceRestartTimerRef.current) {
+          window.clearTimeout(iceRestartTimerRef.current);
+          iceRestartTimerRef.current = null;
+        }
+        if (connectWatchdogRef.current) {
+          window.clearTimeout(connectWatchdogRef.current);
+          connectWatchdogRef.current = null;
+        }
+        transitionTo("connected");
+        setNetworkQuality("good");
+        if (ringTimerRef.current) {
+          window.clearTimeout(ringTimerRef.current);
+          ringTimerRef.current = null;
+        }
+        if (!connectedMarked) {
+          connectedMarked = true;
+          const supabase = getSupabaseClient();
+          await supabase.rpc("update_call_state", { p_call_id: callId, p_new_status: "connected" });
+        }
+
+        if (!durationTickRef.current) {
+          const started = Date.now();
+          durationTickRef.current = window.setInterval(() => {
+            setElapsedSeconds(Math.floor((Date.now() - started) / 1000));
+          }, 1000);
+        }
+      };
+
       pc.oniceconnectionstatechange = async () => {
         const state = pc.iceConnectionState;
         if (state === "checking") {
           transitionTo("connecting");
+          if (!connectWatchdogRef.current) {
+            connectWatchdogRef.current = window.setTimeout(async () => {
+              if (pcRef.current === pc && !["connected", "completed"].includes(pc.iceConnectionState)) {
+                const mode = hasTurnServerRef.current ? "STUN+TURN" : "STUN-only (TURN not active)";
+                const sigInfo = `signaling=${pc.signalingState}, ice=${pc.iceConnectionState}`;
+                transitionTo("failed");
+                setErrorMessage(
+                  `Connection timed out (${mode}, ${sigInfo}). Please ensure TURN is configured or send a recorded voice/video message.`
+                );
+                const supabase = getSupabaseClient();
+                await supabase.rpc("update_call_state", { p_call_id: callId, p_new_status: "failed", p_reason: "connect_timeout" });
+                stopAllMediaAndTimers();
+                onCallEndedRef.current?.("failed", "connect_timeout");
+              }
+            }, 25_000);
+          }
         } else if (state === "connected" || state === "completed") {
-          if (iceRestartTimerRef.current) {
-            window.clearTimeout(iceRestartTimerRef.current);
-            iceRestartTimerRef.current = null;
-          }
-          transitionTo("connected");
-          setNetworkQuality("good");
-          if (ringTimerRef.current) window.clearTimeout(ringTimerRef.current);
-          const supabase = getSupabaseClient();
-          await supabase.rpc("update_call_state", { p_call_id: callId, p_new_status: "connected" });
-
-          if (!durationTickRef.current) {
-            const started = Date.now();
-            durationTickRef.current = window.setInterval(() => {
-              setElapsedSeconds(Math.floor((Date.now() - started) / 1000));
-            }, 1000);
-          }
+          await markConnected();
         } else if (state === "disconnected") {
           transitionTo("reconnecting");
           setNetworkQuality("poor");
@@ -224,13 +293,19 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
           const supabase = getSupabaseClient();
           await supabase.rpc("update_call_state", { p_call_id: callId, p_new_status: "failed", p_reason: "ice_failed" });
           stopAllMediaAndTimers();
-          onCallEnded?.("failed", "ice_failed");
+          onCallEndedRef.current?.("failed", "ice_failed");
+        }
+      };
+
+      pc.onconnectionstatechange = async () => {
+        if (pc.connectionState === "connected") {
+          await markConnected();
         }
       };
 
       return pc;
     },
-    [onCallEnded, role, sendSignal, stopAllMediaAndTimers, transitionTo]
+    [role, sendSignal, stopAllMediaAndTimers, transitionTo]
   );
 
   // Visitor starts a call
@@ -253,17 +328,16 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
 
         const call = callData as CallRecord;
         callIdRef.current = call.id;
+        createPeerConnection(call.id, stream, iceServers);
         setActiveCall(call);
         transitionTo("ringing");
-
-        createPeerConnection(call.id, stream, iceServers);
 
         ringTimerRef.current = window.setTimeout(async () => {
           if (callIdRef.current === call.id) {
             await supabase.rpc("update_call_state", { p_call_id: call.id, p_new_status: "missed", p_reason: "ring_timeout" });
             transitionTo("missed");
             stopAllMediaAndTimers();
-            onCallEnded?.("missed", "ring_timeout");
+            onCallEndedRef.current?.("missed", "ring_timeout");
           }
         }, (call.ring_timeout_seconds || 45) * 1000);
 
@@ -301,10 +375,10 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
 
         const updatedCall = accepted as CallRecord;
         callIdRef.current = updatedCall.id;
+        const pc = createPeerConnection(updatedCall.id, stream, iceServers);
         setActiveCall(updatedCall);
         transitionTo("connecting");
 
-        const pc = createPeerConnection(updatedCall.id, stream, iceServers);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         await sendSignal(updatedCall.id, "offer", offer);
@@ -314,10 +388,10 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
         setErrorMessage(msg);
         transitionTo("failed");
         toast({ title: "Could not accept call", description: msg, variant: "destructive" });
-        onCallEnded?.("failed", msg);
+        onCallEndedRef.current?.("failed", msg);
       }
     },
-    [acquireMedia, createPeerConnection, facingMode, onCallEnded, resolveIceServers, sendSignal, stopAllMediaAndTimers, transitionTo]
+    [acquireMedia, createPeerConnection, facingMode, resolveIceServers, sendSignal, stopAllMediaAndTimers, transitionTo]
   );
 
   const rejectIncomingCall = useCallback(
@@ -337,9 +411,9 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
       } else {
         toast({ title: "Call declined" });
       }
-      onCallEnded?.("rejected", "declined");
+      onCallEndedRef.current?.("rejected", "declined");
     },
-    [onCallEnded, stopAllMediaAndTimers]
+    [stopAllMediaAndTimers]
   );
 
   const hangupCall = useCallback(async () => {
@@ -403,75 +477,175 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
     setCallState("idle");
   }, [stopAllMediaAndTimers]);
 
-  // Subscribe to call status updates & signaling messages for active call
+  // Subscribe to call status updates & signaling messages for active call (with initial catch-up + fallback poll)
   useEffect(() => {
     const callId = activeCall?.id;
     if (!callId || !userId) return;
 
+    let active = true;
     const supabase = getSupabaseClient();
-    const channel = supabase
-      .channel(`call-${callId}`)
-      .on(
-        "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "calls", filter: `id=eq.${callId}` },
-        (payload) => {
-          const updated = payload.new as CallRecord;
-          setActiveCall(updated);
-          transitionTo(updated.status);
-          if (isTerminalCallState(updated.status)) {
-            stopAllMediaAndTimers();
-            onCallEnded?.(updated.status, updated.end_reason ?? undefined);
-          }
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "INSERT", schema: "public", table: "call_signaling", filter: `call_id=eq.${callId}` },
-        async (payload) => {
-          const sig = payload.new as {
-            sender_user_id: string;
-            signal_type: string;
-            payload: RTCSessionDescriptionInit | RTCIceCandidateInit;
-          };
-          if (sig.sender_user_id === userId) return;
-          const pc = pcRef.current;
-          if (!pc) return;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    let pollId: number | null = null;
 
-          if ((sig.signal_type === "offer" || sig.signal_type === "ice_restart") && role === "visitor") {
-            await pc.setRemoteDescription(new RTCSessionDescription(sig.payload as RTCSessionDescriptionInit));
-            for (const c of pendingIceRef.current) {
-              await pc.addIceCandidate(new RTCIceCandidate(c));
-            }
-            pendingIceRef.current = [];
-            const answer = await pc.createAnswer();
-            await pc.setLocalDescription(answer);
-            await sendSignal(callId, "answer", answer);
-            transitionTo("connecting");
-          } else if (sig.signal_type === "answer" && role === "member") {
-            await pc.setRemoteDescription(new RTCSessionDescription(sig.payload as RTCSessionDescriptionInit));
-            for (const c of pendingIceRef.current) {
-              await pc.addIceCandidate(new RTCIceCandidate(c));
-            }
-            pendingIceRef.current = [];
-          } else if (sig.signal_type === "ice_candidate") {
-            const candidate = sig.payload as RTCIceCandidateInit;
-            if (pc.remoteDescription) {
-              await pc.addIceCandidate(new RTCIceCandidate(candidate));
-            } else {
-              pendingIceRef.current.push(candidate);
-            }
-          } else if (sig.signal_type === "hangup") {
-            stopAllMediaAndTimers();
-            transitionTo("ended");
+    const handleSignal = async (sig: {
+      id?: string;
+      sender_user_id: string;
+      signal_type: string;
+      payload: RTCSessionDescriptionInit | RTCIceCandidateInit;
+    }) => {
+      if (!active || sig.sender_user_id === userId) return;
+      if (sig.id) {
+        if (processedSignalIdsRef.current.has(sig.id)) return;
+        processedSignalIdsRef.current.add(sig.id);
+      }
+
+      const pc = pcRef.current;
+      if (!pc) return;
+
+      try {
+        if ((sig.signal_type === "offer" || sig.signal_type === "ice_restart") && role === "visitor") {
+          if (ringTimerRef.current) {
+            window.clearTimeout(ringTimerRef.current);
+            ringTimerRef.current = null;
           }
+          if (sig.signal_type === "offer" && pc.signalingState !== "stable" && pc.remoteDescription) {
+            return;
+          }
+          await pc.setRemoteDescription(new RTCSessionDescription(sig.payload as RTCSessionDescriptionInit));
+          for (const c of pendingIceRef.current) {
+            await pc.addIceCandidate(new RTCIceCandidate(c));
+          }
+          pendingIceRef.current = [];
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          await sendSignal(callId, "answer", answer);
+          transitionTo("connecting");
+        } else if (sig.signal_type === "answer" && role === "member") {
+          if (pc.signalingState === "have-local-offer") {
+            await pc.setRemoteDescription(new RTCSessionDescription(sig.payload as RTCSessionDescriptionInit));
+            for (const c of pendingIceRef.current) {
+              await pc.addIceCandidate(new RTCIceCandidate(c));
+            }
+            pendingIceRef.current = [];
+          }
+        } else if (sig.signal_type === "ice_candidate") {
+          const candidate = sig.payload as RTCIceCandidateInit;
+          if (pc.remoteDescription) {
+            await pc.addIceCandidate(new RTCIceCandidate(candidate));
+          } else {
+            pendingIceRef.current.push(candidate);
+          }
+        } else if (sig.signal_type === "hangup") {
+          stopAllMediaAndTimers();
+          transitionTo("ended");
         }
-      )
-      .subscribe();
+      } catch {
+        // Ignore duplicate/out-of-order signaling state errors
+      }
+    };
+
+    const syncPendingCallAndSignals = async () => {
+      if (!active) return;
+      const [callRes, sigRes] = await Promise.all([
+        supabase.from("calls").select("*").eq("id", callId).maybeSingle(),
+        supabase.from("call_signaling").select("*").eq("call_id", callId).order("created_at", { ascending: true }),
+      ]);
+
+      if (!active) return;
+      if (callRes.data) {
+        const updated = callRes.data as CallRecord;
+        if (!["requesting", "ringing"].includes(updated.status) && ringTimerRef.current) {
+          window.clearTimeout(ringTimerRef.current);
+          ringTimerRef.current = null;
+        }
+        setActiveCall(updated);
+        transitionTo(updated.status);
+        if (isTerminalCallState(updated.status)) {
+          stopAllMediaAndTimers();
+          onCallEndedRef.current?.(updated.status, updated.end_reason ?? undefined);
+          return;
+        }
+      }
+
+      const signals = (sigRes.data ?? []) as Array<{
+        id: string;
+        sender_user_id: string;
+        signal_type: string;
+        payload: RTCSessionDescriptionInit | RTCIceCandidateInit;
+      }>;
+      for (const sig of signals) {
+        await handleSignal(sig);
+      }
+    };
+
+    const setupSubscription = async () => {
+      const { data: sessData } = await supabase.auth.getSession();
+      if (sessData.session?.access_token) {
+        supabase.realtime.setAuth(sessData.session.access_token);
+      }
+      if (!active) return;
+
+      channel = supabase
+        .channel(`call-${callId}`)
+        .on(
+          "postgres_changes",
+          { event: "UPDATE", schema: "public", table: "calls", filter: `id=eq.${callId}` },
+          (payload) => {
+            const updated = payload.new as CallRecord;
+            setActiveCall(updated);
+            transitionTo(updated.status);
+            if (isTerminalCallState(updated.status)) {
+              stopAllMediaAndTimers();
+              onCallEndedRef.current?.(updated.status, updated.end_reason ?? undefined);
+            }
+          }
+        )
+        .on(
+          "postgres_changes",
+          { event: "INSERT", schema: "public", table: "call_signaling", filter: `call_id=eq.${callId}` },
+          async (payload) => {
+            await handleSignal(
+              payload.new as {
+                id?: string;
+                sender_user_id: string;
+                signal_type: string;
+                payload: RTCSessionDescriptionInit | RTCIceCandidateInit;
+              }
+            );
+          }
+        )
+        .on("broadcast", { event: "signal" }, async (msg) => {
+          if (msg.payload) {
+            await handleSignal(
+              msg.payload as {
+                id?: string;
+                sender_user_id: string;
+                signal_type: string;
+                payload: RTCSessionDescriptionInit | RTCIceCandidateInit;
+              }
+            );
+          }
+        })
+        .subscribe((status) => {
+          if (status === "SUBSCRIBED") {
+            syncPendingCallAndSignals();
+          }
+        });
+
+      channelRef.current = channel;
+      await syncPendingCallAndSignals();
+      pollId = window.setInterval(syncPendingCallAndSignals, 1500);
+    };
+
+    setupSubscription();
 
     return () => {
-      supabase.removeChannel(channel);
+      active = false;
+      channelRef.current = null;
+      if (pollId !== null) window.clearInterval(pollId);
+      if (channel) supabase.removeChannel(channel);
     };
-  }, [activeCall?.id, onCallEnded, role, sendSignal, stopAllMediaAndTimers, transitionTo, userId]);
+  }, [activeCall?.id, role, sendSignal, stopAllMediaAndTimers, transitionTo, userId]);
 
   // Clean up media tracks if component unmounts or page closes
   useEffect(() => {
