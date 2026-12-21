@@ -32,6 +32,7 @@ export function CallsPage() {
   const { data: calls = [] } = useQuery({
     queryKey: ["calls", user?.id],
     enabled: Boolean(user),
+    refetchInterval: 5000,
     queryFn: async () => {
       const supabase = getSupabaseClient();
       const { data, error } = await supabase
@@ -47,7 +48,10 @@ export function CallsPage() {
   const callHook = useWebRTCCall({
     userId: user?.id,
     role: "member",
-    onCallEnded: () => queryClient.invalidateQueries({ queryKey: ["calls"] }),
+    onCallEnded: () => {
+      queryClient.invalidateQueries({ queryKey: ["calls"] });
+      queryClient.invalidateQueries({ queryKey: ["incoming-calls-global"] });
+    },
   });
 
   useEffect(() => {

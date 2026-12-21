@@ -150,6 +150,10 @@ describe("Permissions & Usage Thresholds", () => {
 describe("WebRTC State Machine & Media Limits", () => {
   it("allows valid transitions and blocks invalid transitions", () => {
     expect(canTransitionCallState("idle", "requesting")).toBe(true);
+    expect(canTransitionCallState("idle", "accepted")).toBe(true);
+    expect(canTransitionCallState("idle", "connecting")).toBe(true);
+    expect(canTransitionCallState("idle", "rejected")).toBe(true);
+    expect(canTransitionCallState("idle", "failed")).toBe(true);
     expect(canTransitionCallState("ringing", "accepted")).toBe(true);
     expect(canTransitionCallState("connected", "ended")).toBe(true);
     expect(canTransitionCallState("ended", "connected")).toBe(false);

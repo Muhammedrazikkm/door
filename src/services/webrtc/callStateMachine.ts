@@ -1,11 +1,11 @@
 import type { CallMachineState } from "@/types/app";
 
 const VALID_TRANSITIONS: Record<CallMachineState, CallMachineState[]> = {
-  idle: ["requesting", "ringing"],
+  idle: ["requesting", "ringing", "accepted", "connecting", "rejected", "failed"],
   requesting: ["ringing", "cancelled", "failed", "expired"],
   ringing: ["accepted", "rejected", "cancelled", "missed", "expired", "failed"],
-  accepted: ["connecting", "connected", "ended", "failed"],
-  connecting: ["connected", "reconnecting", "failed", "ended"],
+  accepted: ["connecting", "connected", "ended", "cancelled", "failed"],
+  connecting: ["connected", "reconnecting", "failed", "ended", "cancelled"],
   connected: ["reconnecting", "ended", "failed"],
   reconnecting: ["connected", "failed", "ended"],
   rejected: ["idle"],

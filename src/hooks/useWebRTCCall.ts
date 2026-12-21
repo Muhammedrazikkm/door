@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { FREE_STUN_SERVERS } from "@/constants/limits";
 import { env } from "@/lib/env";
 import { getSupabaseClient } from "@/services/supabase/client";
+import { toast } from "@/stores/toastStore";
 import type { CallRecord, CallType } from "@/types/database";
 import type { CallMachineState } from "@/types/app";
 import { canTransitionCallState, isTerminalCallState } from "@/services/webrtc/callStateMachine";
@@ -288,6 +289,7 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
     async (call: CallRecord) => {
       setErrorMessage(null);
       setElapsedSeconds(0);
+      transitionTo("accepted");
       try {
         const [stream, iceServers] = await Promise.all([
           acquireMedia(call.call_type, facingMode),
@@ -311,19 +313,33 @@ export function useWebRTCCall({ userId, role, onCallEnded }: UseWebRTCCallOption
         const msg = err instanceof Error ? err.message : "Failed to answer call";
         setErrorMessage(msg);
         transitionTo("failed");
+        toast({ title: "Could not accept call", description: msg, variant: "destructive" });
+        onCallEnded?.("failed", msg);
       }
     },
-    [acquireMedia, createPeerConnection, facingMode, resolveIceServers, sendSignal, stopAllMediaAndTimers, transitionTo]
+    [acquireMedia, createPeerConnection, facingMode, onCallEnded, resolveIceServers, sendSignal, stopAllMediaAndTimers, transitionTo]
   );
 
   const rejectIncomingCall = useCallback(
     async (callId: string) => {
       const supabase = getSupabaseClient();
-      await supabase.rpc("update_call_state", { p_call_id: callId, p_new_status: "rejected", p_reason: "declined" });
-      transitionTo("rejected");
+      const { error } = await supabase.rpc("update_call_state", {
+        p_call_id: callId,
+        p_new_status: "rejected",
+        p_reason: "declined",
+      });
       stopAllMediaAndTimers();
+      callIdRef.current = null;
+      setActiveCall(null);
+      setCallState("idle");
+      if (error) {
+        toast({ title: "Could not decline call", description: error.message, variant: "destructive" });
+      } else {
+        toast({ title: "Call declined" });
+      }
+      onCallEnded?.("rejected", "declined");
     },
-    [stopAllMediaAndTimers, transitionTo]
+    [onCallEnded, stopAllMediaAndTimers]
   );
 
   const hangupCall = useCallback(async () => {
