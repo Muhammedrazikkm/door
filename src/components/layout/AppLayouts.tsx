@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   Activity,
@@ -24,16 +25,57 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { LanguageSwitcher, ThemeToggle } from "@/components/common/CommonControls";
 import { env } from "@/lib/env";
+import { getSupabaseClient } from "@/services/supabase/client";
 import { useAuthStore } from "@/stores/authStore";
 import { cn } from "@/utils/cn";
 
 export function DashboardLayout() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { profile, isAdmin, signOut } = useAuthStore();
+  const { user, profile, isAdmin, signOut } = useAuthStore();
+  const queryClient = useQueryClient();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const { data: unreadCount = 0 } = useQuery({
+    queryKey: ["unread-notifications-count", user?.id],
+    enabled: Boolean(user?.id),
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      const supabase = getSupabaseClient();
+      const { count, error } = await supabase
+        .from("notifications")
+        .select("*", { count: "exact", head: true })
+        .eq("user_id", user!.id)
+        .eq("is_read", false);
+      if (error) throw error;
+      return count ?? 0;
+    },
+  });
+
+  useEffect(() => {
+    if (!user?.id) return;
+    const supabase = getSupabaseClient();
+    const channel = supabase
+      .channel(`notifications-badge-${user.id}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "notifications", filter: `user_id=eq.${user.id}` },
+        () => {
+          queryClient.invalidateQueries({ queryKey: ["unread-notifications-count", user.id] });
+          queryClient.invalidateQueries({ queryKey: ["notifications", user.id] });
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [queryClient, user?.id]);
+
+  const badgeLabel = unreadCount > 99 ? "99+" : String(unreadCount);
 
   const navItems = [
     { to: "/dashboard", label: t("dashboard.overview"), icon: LayoutDashboard, end: true },
@@ -46,7 +88,7 @@ export function DashboardLayout() {
       ? [{ to: "/dashboard/calls", label: t("dashboard.calls"), icon: Phone }]
       : []),
     { to: "/dashboard/deliveries", label: t("dashboard.deliveries"), icon: Package },
-    { to: "/dashboard/notifications", label: t("dashboard.notifications"), icon: Bell },
+    { to: "/dashboard/notifications", label: t("dashboard.notifications"), icon: Bell, badge: unreadCount },
     { to: "/dashboard/reports", label: t("dashboard.reports"), icon: FileBarChart },
     { to: "/dashboard/usage", label: t("dashboard.usage"), icon: BarChart3 },
     { to: "/dashboard/devices", label: t("dashboard.devices"), icon: Smartphone },
@@ -78,7 +120,15 @@ export function DashboardLayout() {
           }
         >
           <item.icon className="h-4 w-4 shrink-0" />
-          <span>{item.label}</span>
+          <span className="flex-1">{item.label}</span>
+          {"badge" in item && typeof item.badge === "number" && item.badge > 0 && (
+            <Badge
+              variant="destructive"
+              className="ml-auto h-5 min-w-5 justify-center rounded-full px-1.5 text-[10px] font-bold"
+            >
+              {badgeLabel}
+            </Badge>
+          )}
         </NavLink>
       ))}
       {isAdmin && (
@@ -153,9 +203,17 @@ export function DashboardLayout() {
           <div className="flex items-center gap-2">
             <LanguageSwitcher compact />
             <ThemeToggle />
-            <Button asChild variant="outline" size="sm">
-              <Link to="/dashboard/notifications">
+            <Button asChild variant="outline" size="sm" className="relative">
+              <Link
+                to="/dashboard/notifications"
+                aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : "Notifications"}
+              >
                 <Bell className="h-4 w-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold leading-none text-destructive-foreground">
+                    {badgeLabel}
+                  </span>
+                )}
               </Link>
             </Button>
           </div>

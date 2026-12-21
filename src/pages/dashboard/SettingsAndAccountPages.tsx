@@ -464,12 +464,22 @@ export function NotificationsPage() {
     const supabase = getSupabaseClient();
     await supabase.from("notifications").update({ is_read: true, read_at: new Date().toISOString() }).eq("user_id", user.id).eq("is_read", false);
     queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    queryClient.invalidateQueries({ queryKey: ["unread-notifications-count"] });
+  };
+
+  const markOneRead = async (n: NotificationItem) => {
+    if (n.is_read) return;
+    const supabase = getSupabaseClient();
+    await supabase.from("notifications").update({ is_read: true, read_at: new Date().toISOString() }).eq("id", n.id);
+    queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    queryClient.invalidateQueries({ queryKey: ["unread-notifications-count"] });
   };
 
   const deleteNotification = async (id: string) => {
     const supabase = getSupabaseClient();
     await supabase.from("notifications").delete().eq("id", id);
     queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    queryClient.invalidateQueries({ queryKey: ["unread-notifications-count"] });
   };
 
   return (
@@ -489,8 +499,11 @@ export function NotificationsPage() {
           {items.map((n) => (
             <Card key={n.id} className={n.is_read ? "opacity-75" : "border-primary/40"}>
               <CardContent className="flex items-center justify-between gap-3 p-4">
-                <Link to={n.deep_link || "/dashboard"} className="flex-1">
-                  <p className="font-semibold text-sm">{n.title}</p>
+                <Link to={n.deep_link || "/dashboard"} className="flex-1" onClick={() => markOneRead(n)}>
+                  <div className="flex items-center gap-2">
+                    <p className="font-semibold text-sm">{n.title}</p>
+                    {!n.is_read && <Badge variant="destructive" className="text-[10px]">New</Badge>}
+                  </div>
                   <p className="text-xs text-muted-foreground">{n.body}</p>
                   <p className="mt-1 text-[11px] text-muted-foreground">{formatRelativeTime(n.created_at)}</p>
                 </Link>
