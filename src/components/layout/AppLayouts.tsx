@@ -26,11 +26,48 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LanguageSwitcher, ThemeToggle } from "@/components/common/CommonControls";
 import { env } from "@/lib/env";
 import { getSupabaseClient } from "@/services/supabase/client";
 import { useAuthStore } from "@/stores/authStore";
 import { cn } from "@/utils/cn";
+
+function LogoutConfirmDialog({
+  open,
+  loading,
+  logoutLabel,
+  onOpenChange,
+  onConfirm,
+}: {
+  open: boolean;
+  loading: boolean;
+  logoutLabel: string;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next && !loading) onOpenChange(false); }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Confirm Logout</DialogTitle>
+          <DialogDescription>
+            Are you sure you want to log out of your NestDoor account? You will need to sign in again to manage your properties and receive visitor alerts.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="outline" disabled={loading} onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button type="button" variant="destructive" disabled={loading} onClick={onConfirm}>
+            <LogOut className="h-4 w-4" />
+            {loading ? "Logging out..." : logoutLabel}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export function DashboardLayout() {
   const { t } = useTranslation();
@@ -38,6 +75,8 @@ export function DashboardLayout() {
   const { user, profile, isAdmin, signOut } = useAuthStore();
   const queryClient = useQueryClient();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const { data: unreadCount = 0 } = useQuery({
     queryKey: ["unread-notifications-count", user?.id],
@@ -97,9 +136,20 @@ export function DashboardLayout() {
     { to: "/dashboard/security", label: t("dashboard.security"), icon: Shield },
   ];
 
-  const handleLogout = async () => {
-    await signOut();
-    navigate("/login");
+  const handleLogout = () => {
+    setSidebarOpen(false);
+    setLogoutConfirmOpen(true);
+  };
+
+  const confirmLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await signOut();
+      setLogoutConfirmOpen(false);
+      navigate("/login");
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   const renderLinks = () => (
@@ -234,6 +284,14 @@ export function DashboardLayout() {
           <Outlet />
         </main>
       </div>
+
+      <LogoutConfirmDialog
+        open={logoutConfirmOpen}
+        loading={loggingOut}
+        logoutLabel={t("nav.logout")}
+        onOpenChange={setLogoutConfirmOpen}
+        onConfirm={confirmLogout}
+      />
     </div>
   );
 }
@@ -242,10 +300,22 @@ export function AdminLayout() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { signOut } = useAuthStore();
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
-  const handleLogout = async () => {
-    await signOut();
-    navigate("/login");
+  const handleLogout = () => {
+    setLogoutConfirmOpen(true);
+  };
+
+  const confirmLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await signOut();
+      setLogoutConfirmOpen(false);
+      navigate("/login");
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   const adminLinks = [
@@ -326,6 +396,14 @@ export function AdminLayout() {
           <Outlet />
         </main>
       </div>
+
+      <LogoutConfirmDialog
+        open={logoutConfirmOpen}
+        loading={loggingOut}
+        logoutLabel={t("nav.logout")}
+        onOpenChange={setLogoutConfirmOpen}
+        onConfirm={confirmLogout}
+      />
     </div>
   );
 }
