@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { jsPDF } from "jspdf";
 import { Download, History, Printer, Search, Trash2 } from "lucide-react";
 import { getSupabaseClient } from "@/services/supabase/client";
 import { useAuthStore } from "@/stores/authStore";
 import { buildSafeCsv, downloadCsvFile } from "@/utils/csv";
+import { buildVisitorReportPdf } from "@/utils/visitorReportPdf";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -100,21 +100,28 @@ export function VisitorHistoryPage() {
   };
 
   const exportPdf = () => {
-    const doc = new jsPDF();
-    doc.setFontSize(14);
-    doc.text("NestDoor Visitor History Report", 14, 18);
-    doc.setFontSize(9);
-    let y = 28;
-    for (const s of filtered.slice(0, 40)) {
-      const line = `${new Date(s.created_at).toLocaleString()} | ${s.visitor_details?.full_name || "Visitor"} | ${s.properties?.name || ""} | ${s.purpose}`;
-      doc.text(line.slice(0, 95), 14, y);
-      y += 6;
-      if (y > 280) {
-        doc.addPage();
-        y = 18;
+    const presetLabels: Record<typeof datePreset, string> = {
+      today: "Today",
+      "7d": "Last 7 Days",
+      "30d": "Last 30 Days",
+      all: "All Time",
+    };
+
+    const doc = buildVisitorReportPdf(
+      filtered.map((s) => ({
+        visitorName: s.visitor_details?.full_name || "Visitor",
+        propertyName: s.properties?.name || "-",
+        entranceLabel: s.qr_codes?.label || "",
+        purpose: s.purpose,
+        status: getEffectiveSessionStatus(s),
+        createdAt: s.created_at,
+      })),
+      {
+        datePresetLabel: presetLabels[datePreset],
+        searchQuery: search,
       }
-    }
-    doc.save(`nestdoor-report-${new Date().toISOString().slice(0, 10)}.pdf`);
+    );
+    doc.save(`nestdoor-visitor-report-${new Date().toISOString().slice(0, 10)}.pdf`);
   };
 
   const bulkDelete = async () => {

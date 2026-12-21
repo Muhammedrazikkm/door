@@ -6,6 +6,7 @@ import { canTransitionCallState, isTerminalCallState } from "@/services/webrtc/c
 import { validateMediaFile } from "@/services/storage/mediaService";
 import { formatBytes, formatDurationSeconds } from "@/utils/format";
 import { APP_LIMITS } from "@/constants/limits";
+import { buildVisitorReportPdf } from "@/utils/visitorReportPdf";
 import type { PropertyMember } from "@/types/database";
 
 describe("Validation Schemas", () => {
@@ -173,5 +174,18 @@ describe("WebRTC State Machine & Media Limits", () => {
     expect(APP_LIMITS.DEFAULT_USER_STORAGE_BYTES).toBe(100 * 1024 * 1024);
     expect(APP_LIMITS.MEDIA_RETENTION_DAYS).toBe(7);
     expect(APP_LIMITS.TEXT_RETENTION_DAYS).toBe(90);
+  });
+
+  it("builds a multi-page styled visitor report PDF without truncating rows", () => {
+    const rows = Array.from({ length: 30 }, (_, i) => ({
+      visitorName: `Visitor ${i + 1}`,
+      propertyName: "Greenwood Villa",
+      entranceLabel: "Main Gate",
+      purpose: i % 2 === 0 ? "parcel_delivery" : "personal_visit",
+      status: i === 0 ? "active" : "closed",
+      createdAt: "2026-12-21T10:30:00.000Z",
+    }));
+    const doc = buildVisitorReportPdf(rows, { datePresetLabel: "Last 30 Days" });
+    expect(doc.getNumberOfPages()).toBeGreaterThanOrEqual(2);
   });
 });
