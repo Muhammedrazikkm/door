@@ -22,11 +22,52 @@ interface CallRow extends CallRecord {
   } | null;
 }
 
+function isCallRingTimedOut(c: CallRecord, nowMs: number): boolean {
+  if (!["requesting", "ringing"].includes(c.status)) return false;
+  if (new Date(c.expires_at).getTime() <= nowMs) return true;
+  const startedMs = new Date(c.ringing_started_at || c.created_at).getTime();
+  const timeoutMs = ((c.ring_timeout_seconds || 45) + 3) * 1000;
+  return !Number.isNaN(startedMs) && nowMs - startedMs > timeoutMs;
+}
+
+function getEffectiveCallStatus(c: CallRecord, nowMs: number): CallRecord["status"] {
+  return isCallRingTimedOut(c, nowMs) ? "missed" : c.status;
+}
+
+function formatCallStatusLabel(status: CallRecord["status"]): string {
+  switch (status) {
+    case "missed":
+    case "expired":
+      return "Not Answered";
+    case "rejected":
+      return "Declined";
+    case "cancelled":
+      return "Cancelled";
+    case "ringing":
+    case "requesting":
+      return "Ringing";
+    case "accepted":
+    case "connecting":
+      return "Connecting";
+    case "reconnecting":
+      return "Reconnecting";
+    case "connected":
+      return "Connected";
+    case "ended":
+      return "Ended";
+    case "failed":
+      return "Failed";
+    default:
+      return status;
+  }
+}
+
 export function CallsPage() {
   const { user } = useAuthStore();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const autoAcceptedRef = useRef<string | null>(null);
+  const expiredMarkedRef = useRef<Set<string>>(new Set());
   const acceptId = searchParams.get("accept");
 
   const { data: calls = [] } = useQuery({
@@ -70,8 +111,24 @@ export function CallsPage() {
   const callsEnabled = env.enableAudioCalls || env.enableVideoCalls;
   const nowMs = Date.now();
   const incomingCalls = callsEnabled
-    ? calls.filter((c) => ["requesting", "ringing"].includes(c.status) && new Date(c.expires_at).getTime() > nowMs)
+    ? calls.filter((c) => ["requesting", "ringing"].includes(c.status) && !isCallRingTimedOut(c, nowMs))
     : [];
+
+  // Auto-mark stale unanswered ringing calls as missed in DB (e.g. if visitor closed browser mid-ring)
+  useEffect(() => {
+    const stale = calls.filter((c) => isCallRingTimedOut(c, Date.now()) && !expiredMarkedRef.current.has(c.id));
+    if (stale.length === 0) return;
+    const supabase = getSupabaseClient();
+    stale.forEach((c) => {
+      expiredMarkedRef.current.add(c.id);
+      supabase
+        .rpc("update_call_state", { p_call_id: c.id, p_new_status: "missed", p_reason: "ring_timeout" })
+        .then(() => {
+          queryClient.invalidateQueries({ queryKey: ["calls"] });
+          queryClient.invalidateQueries({ queryKey: ["incoming-calls-global"] });
+        });
+    });
+  }, [calls, queryClient]);
 
   useEffect(() => {
     if (!acceptId || callHook.callState !== "idle" || autoAcceptedRef.current === acceptId) return;
@@ -162,7 +219,9 @@ export function CallsPage() {
             <EmptyState icon={Phone} title="No calls yet" description="Incoming visitor WebRTC calls and call history will appear here." />
           ) : (
             <div className="space-y-2">
-              {calls.map((c) => (
+              {calls.map((c) => {
+                const effectiveStatus = getEffectiveCallStatus(c, nowMs);
+                return (
                 <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
                   <div className="flex items-center gap-2.5">
                     {c.call_type === "video" ? <Video className="h-4 w-4 text-primary" /> : <Phone className="h-4 w-4 text-primary" />}
@@ -179,12 +238,13 @@ export function CallsPage() {
                     {c.duration_seconds > 0 && (
                       <span className="font-mono text-xs text-muted-foreground">{formatDurationSeconds(c.duration_seconds)}</span>
                     )}
-                    <Badge variant={c.status === "ended" || c.status === "connected" ? "success" : c.status === "missed" || c.status === "failed" ? "destructive" : "secondary"}>
-                      {c.status}
+                    <Badge variant={effectiveStatus === "ended" || effectiveStatus === "connected" ? "success" : effectiveStatus === "missed" || effectiveStatus === "failed" || effectiveStatus === "rejected" || effectiveStatus === "expired" ? "destructive" : "secondary"}>
+                      {formatCallStatusLabel(effectiveStatus)}
                     </Badge>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </CardContent>

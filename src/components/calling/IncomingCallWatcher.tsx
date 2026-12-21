@@ -86,7 +86,30 @@ export function IncomingCallWatcher() {
     };
   }, [callsEnabled, queryClient, user]);
 
-  const activeRing = incomingCalls[0] ?? null;
+  const activeRing =
+    incomingCalls.find((c) => {
+      const startedMs = new Date(c.ringing_started_at || c.created_at).getTime();
+      const timeoutMs = ((c.ring_timeout_seconds || 45) + 3) * 1000;
+      return new Date(c.expires_at).getTime() > Date.now() && (Number.isNaN(startedMs) || Date.now() - startedMs <= timeoutMs);
+    }) ?? null;
+
+  useEffect(() => {
+    const stale = incomingCalls.filter((c) => {
+      const startedMs = new Date(c.ringing_started_at || c.created_at).getTime();
+      const timeoutMs = ((c.ring_timeout_seconds || 45) + 3) * 1000;
+      return new Date(c.expires_at).getTime() <= Date.now() || (!Number.isNaN(startedMs) && Date.now() - startedMs > timeoutMs);
+    });
+    if (stale.length === 0) return;
+    const supabase = getSupabaseClient();
+    stale.forEach((c) => {
+      supabase
+        .rpc("update_call_state", { p_call_id: c.id, p_new_status: "missed", p_reason: "ring_timeout" })
+        .then(() => {
+          queryClient.invalidateQueries({ queryKey: ["incoming-calls-global"] });
+          queryClient.invalidateQueries({ queryKey: ["calls"] });
+        });
+    });
+  }, [incomingCalls, queryClient]);
 
   useEffect(() => {
     if (!activeRing) return;
