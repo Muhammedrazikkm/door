@@ -36,6 +36,7 @@ export function ConversationThread({
   const [showEmojis, setShowEmojis] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<number | null>(null);
+  const channelRef = useRef<ReturnType<ReturnType<typeof getSupabaseClient>["channel"]> | null>(null);
 
   // Restore draft from Dexie
   useEffect(() => {
@@ -81,42 +82,65 @@ export function ConversationThread({
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
 
-  // Realtime subscription for messages & typing indicators
+  // Realtime subscription for messages, media attachments, & typing indicators
   useEffect(() => {
+    let active = true;
     const supabase = getSupabaseClient();
-    const channel = supabase
-      .channel(`conv-thread-${conversationId}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "messages", filter: `conversation_id=eq.${conversationId}` },
-        () => {
-          queryClient.invalidateQueries({ queryKey: ["messages", conversationId] });
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "media_attachments", filter: `conversation_id=eq.${conversationId}` },
-        () => {
-          queryClient.invalidateQueries({ queryKey: ["messages", conversationId] });
-        }
-      )
-      .on("broadcast", { event: "typing" }, (payload) => {
-        if (payload.payload?.userId !== currentUserId) {
-          setRemoteTyping(true);
-          if (typingTimeoutRef.current) window.clearTimeout(typingTimeoutRef.current);
-          typingTimeoutRef.current = window.setTimeout(() => setRemoteTyping(false), 2500);
-        }
-      })
-      .subscribe();
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+
+    const setupChannel = async () => {
+      const { data: sessData } = await supabase.auth.getSession();
+      if (sessData.session?.access_token) {
+        supabase.realtime.setAuth(sessData.session.access_token);
+      }
+      if (!active) return;
+
+      channel = supabase
+        .channel(`conv-thread-${conversationId}`)
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "messages", filter: `conversation_id=eq.${conversationId}` },
+          () => {
+            queryClient.invalidateQueries({ queryKey: ["messages", conversationId] });
+          }
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "media_attachments", filter: `conversation_id=eq.${conversationId}` },
+          () => {
+            queryClient.invalidateQueries({ queryKey: ["messages", conversationId] });
+          }
+        )
+        .on("broadcast", { event: "new_message" }, (payload) => {
+          if (payload.payload?.userId !== currentUserId) {
+            queryClient.invalidateQueries({ queryKey: ["messages", conversationId] });
+          }
+        })
+        .on("broadcast", { event: "typing" }, (payload) => {
+          if (payload.payload?.userId !== currentUserId) {
+            setRemoteTyping(true);
+            if (typingTimeoutRef.current) window.clearTimeout(typingTimeoutRef.current);
+            typingTimeoutRef.current = window.setTimeout(() => setRemoteTyping(false), 2500);
+          }
+        })
+        .subscribe();
+
+      channelRef.current = channel;
+    };
+
+    setupChannel();
 
     return () => {
-      supabase.removeChannel(channel);
+      active = false;
+      channelRef.current = null;
+      if (channel) {
+        supabase.removeChannel(channel);
+      }
     };
   }, [conversationId, currentUserId, queryClient]);
 
   const sendTypingSignal = () => {
-    const supabase = getSupabaseClient();
-    supabase.channel(`conv-thread-${conversationId}`).send({
+    channelRef.current?.send({
       type: "broadcast",
       event: "typing",
       payload: { userId: currentUserId },
@@ -144,6 +168,11 @@ export function ConversationThread({
       setText("");
       localDb.drafts.delete(conversationId).catch(() => {});
       setFailedQueue((q) => q.filter((item) => item.key !== key));
+      channelRef.current?.send({
+        type: "broadcast",
+        event: "new_message",
+        payload: { userId: currentUserId },
+      });
       queryClient.invalidateQueries({ queryKey: ["messages", conversationId] });
     } catch (err) {
       if (!idempotencyKey) {

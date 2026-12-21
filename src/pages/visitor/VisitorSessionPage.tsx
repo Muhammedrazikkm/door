@@ -115,7 +115,10 @@ export function VisitorSessionPage() {
       .on(
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "conversations", filter: `session_id=eq.${sessionId}` },
-        () => queryClient.invalidateQueries({ queryKey: ["visitor-session", sessionId] })
+        () => {
+          queryClient.invalidateQueries({ queryKey: ["visitor-session", sessionId] });
+          queryClient.invalidateQueries({ queryKey: ["messages"] });
+        }
       )
       .on(
         "postgres_changes",

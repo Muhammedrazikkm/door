@@ -43,6 +43,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     const supabase = getSupabaseClient();
     const { data } = await supabase.auth.getSession();
+    if (data.session?.access_token) {
+      supabase.realtime.setAuth(data.session.access_token);
+    }
     set({
       session: data.session,
       user: data.session?.user ?? null,
@@ -53,6 +56,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
 
     supabase.auth.onAuthStateChange(async (_event, newSession) => {
+      if (newSession?.access_token) {
+        supabase.realtime.setAuth(newSession.access_token);
+      }
       set({
         session: newSession,
         user: newSession?.user ?? null,
